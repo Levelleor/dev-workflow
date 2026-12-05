@@ -72,6 +72,14 @@ describe("restricted pi-ultracode-agentctl-bridge", () => {
     ].map(({ name, effect }) => expect.objectContaining({ name, effect })));
   });
 
+  it("forwards the stable list envelope without changing the result shape", async () => {
+    const value = { results: [{ id: "STORY-0001", title: "Story", status: "pending" }] };
+    const executor = vi.fn<Executor>(async () => ({ exitCode: 0, stdout: JSON.stringify(value), stderr: "" }));
+    const capability = createAgentctlCapabilities(executor)[0];
+    expect(await capability.execute({ op: "list" }, CONTEXT)).toEqual({ exitCode: 0, value });
+    expect(executor).toHaveBeenCalledWith(["work", "list", "--json"], CWD, CONTEXT.signal, 30000);
+  });
+
   it("preserves valid verification failures as structured results, not exceptions", async () => {
     const executor: Executor = vi.fn(async (argv) => ({
       exitCode: argv[0] === "verify" ? 1 : 0,
