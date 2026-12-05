@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { renderTaskPrompt } from "../src/context.js";
 import { fixture } from "./fixtures.js";
 import { addRecord, findRecord } from "../src/records.js";
 import { claimNextTask, claimTask, completeTask, getActiveTaskContext, selectNextTask, selectTaskById } from "../src/task.js";
@@ -28,12 +29,12 @@ describe("deterministic task claiming", () => {
     expect(result).toEqual({ ok: true, task: { id: higher.id, title: "First task", status: "in-progress" } });
     const context = getActiveTaskContext(fs, "/repo", higher.id);
     expect(context.task.id).toBe(higher.id);
-    expect(context.prompt).toContain("Project agents");
-    expect(context.prompt).toContain("npm test");
-    expect(context.prompt).toContain("Deliver useful software");
-    expect(context.prompt).toContain("First task");
-    expect(context.prompt).toContain("Status: in-progress.");
-    expect(context.prompt).not.toContain("Project:");
+    expect(renderTaskPrompt(context)).toContain("Project agents");
+    expect(renderTaskPrompt(context)).toContain("npm test");
+    expect(renderTaskPrompt(context)).toContain("Deliver useful software");
+    expect(renderTaskPrompt(context)).toContain("First task");
+    expect(renderTaskPrompt(context)).toContain("Status: in-progress.");
+    expect(renderTaskPrompt(context)).not.toContain("Project:");
     expect(findRecord(fs, "/repo", higher.id).status).toBe("in-progress");
     expect(fs.existsSync(`${higher.file}.agentctl.tmp`)).toBe(false);
     expect(selectNextTask(fs, "/repo")).toMatchObject({ ok: false, code: "TASK_IN_PROGRESS" });
@@ -120,9 +121,9 @@ describe("deterministic task claiming", () => {
     const claimed = claimNextTask(fs, "/repo");
     expect(claimed.ok).toBe(true);
     const context = getActiveTaskContext(fs, "/repo", story.id);
-    expect(context.prompt).toContain("Build with TS");
-    expect(context.prompt).toContain("Focused plan");
-    expect(context.prompt).not.toContain("# Unreviewed approach");
+    expect(renderTaskPrompt(context)).toContain("Build with TS");
+    expect(renderTaskPrompt(context)).toContain("Focused plan");
+    expect(renderTaskPrompt(context)).not.toContain("# Unreviewed approach");
     expect(context.references).toContain("docs/decisions/" + proposed.id + "-unreviewed-approach.md");
   });
 
@@ -138,8 +139,8 @@ describe("deterministic task claiming", () => {
     expect(context.references).toEqual(expect.arrayContaining([
       research.file.slice("/repo/".length), brainstorm.file.slice("/repo/".length),
     ]));
-    expect(context.prompt).not.toContain("# Queries considered");
-    expect(context.prompt).not.toContain("# Possible designs");
+    expect(renderTaskPrompt(context)).not.toContain("# Queries considered");
+    expect(renderTaskPrompt(context)).not.toContain("# Possible designs");
   });
 
   it("does not truncate a record if a leftover temporary file prevents the update", () => {

@@ -13,7 +13,7 @@ describe("command manuals", () => {
     [["task", "block"], "task block ID --reason TEXT [--json]"],
     [["task", "unblock"], "task unblock ID [--json]"],
     [["task", "claim"], "task claim <ID|next> [--json]"],
-    [["task", "getcontext"], "task getcontext [ID] [--json]"],
+    [["task", "getcontext"], "task getcontext [ID] [--json [--structured]]"],
     [["task", "complete"], "task complete [ID] [--json]"],
     [["task", "defer"], "task defer ID [--json]"],
     [["task", "resume"], "task resume ID [--json]"],

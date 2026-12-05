@@ -24,7 +24,7 @@ export function argumentsOf(argv: string[]): {
     const name = separator < 0 ? token.slice(2) : token.slice(2, separator);
     const inline = separator < 0 ? undefined : token.slice(separator + 1);
     if (!/^[a-z][\w-]*$/.test(name)) throw new Error(`Invalid option: ${token}`);
-    const boolean = ["json", "help", "version", "body", "transitive"].includes(name);
+    const boolean = ["json", "help", "version", "body", "transitive", "structured"].includes(name);
     const value = inline ?? (!boolean && i + 1 < end && !argv[i + 1].startsWith("-") ? argv[++i] : undefined);
     if (name === "section" || name === "section-file") sections.push({ flag: name, value });
     else flags[name] = value ?? true;

@@ -147,6 +147,8 @@ async function execute(cwd: string, behaviour: Parameters<typeof fakeRunner>[1] 
 test("settings are read independently of task context and verification gates", () => {
   assert.match(workflow, /op: "models"/);
   assert.match(workflow, /op: "context"/);
+  assert.match(workflow, /contextResult\.value\.id !== id/);
+  assert.doesNotMatch(workflow, /contextResult\.value\.task/);
   assert.match(workflow, /op: "gates"/);
   assert.doesNotMatch(workflow, /op: "snapshot"/);
   assert.doesNotMatch(workflow, /(?:original|current|baseline)\.required/);

@@ -1,5 +1,6 @@
 import { flag, type Flags } from "./cli-arguments.js";
 import type { CommandDefinition } from "./cli-command.js";
+import { renderTaskPrompt } from "./context.js";
 import { expandStoryId } from "./story-id.js";
 import { addTaskNote, listTaskNotes, removeTaskNote } from "./task-notes.js";
 import { blockTask, claimTask, completeTask, deferTask, getActiveTaskContext, resumeTask, unblockTask } from "./task.js";
@@ -151,13 +152,27 @@ export const taskCommand: CommandDefinition = {
     {
       name: "getcontext",
       summary: "Read the implementation context for an in-progress task.",
-      syntax: "[ID] [--json]",
-      details: "Omit ID to use the active task. JSON output includes both the assembled prompt and structured task context.",
+      syntax: "[ID] [--json [--structured]]",
+      details: [
+        "Omit ID to use the active task. Accepts a canonical or numeric story ID.",
+        "Default output is the assembled Markdown prompt. --json returns { id, prompt }.",
+        "Use --json --structured to return task, project, related and references without the rendered prompt.",
+      ].join("\n"),
       run({ args, flags, fs, root, json, emit, usage }) {
         requirePositionalId(flags);
         if (args.length > 1) throw new Error(`Usage: ${usage}`);
+        for (const [name, value] of Object.entries(flags)) {
+          if (name !== "json" && name !== "structured") throw new Error(`Unknown option: --${name}`);
+          if (value !== true) throw new Error(`--${name} does not take a value.`);
+        }
+        if (flags.structured && !json) throw new Error("--structured requires --json.");
         const context = getActiveTaskContext(fs, root, expandStoryId(args[0]));
-        emit(json ? context : context.prompt);
+        if (flags.structured) {
+          emit(context);
+        } else {
+          const prompt = renderTaskPrompt(context);
+          emit(json ? { id: context.task.id, prompt } : prompt);
+        }
         return 0;
       },
     },

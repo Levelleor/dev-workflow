@@ -85,7 +85,7 @@ const id = claim.value.task.id;
 // Claim and context retrieval are separate deterministic host operations.
 const contextResult = await hostCall("agentctl.read", { op: "context", id });
 if (contextResult.exitCode !== 0 || !contextResult.value ||
-    !contextResult.value.task || contextResult.value.task.id !== id ||
+    contextResult.value.id !== id ||
     typeof contextResult.value.prompt !== "string") {
   throw new Error("Failed to load context for claimed story " + id);
 }

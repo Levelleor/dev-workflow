@@ -11,7 +11,6 @@ export type TaskContext = {
   project: ContextDocument[];
   related: ContextDocument[];
   references: string[];
-  prompt: string;
 };
 
 const maxDocumentBytes = 12000;
@@ -128,29 +127,33 @@ export function buildTaskContext(fs: FileSystem, root: string, task: RecordEntry
     if (!path.includes(" [") && !fs.existsSync(safePath(root, path))) optional.delete(path);
   }
 
+  return {
+    task: { id: task.id, title: task.title, status: task.status, path: fileOf(task) },
+    project: projectDocs, related: taskDocs,
+    references: [...optional].sort(),
+  };
+}
+
+/** Render the collected documents exactly once, only for prompt output. */
+export function renderTaskPrompt({ task, project, related, references }: TaskContext): string {
   const render = (document: ContextDocument) => `### ${document.path}\n\n${document.content.trimEnd()}`;
-  const instruction = [
+  return [
     `# Assignment: ${task.id} — ${task.title}`,
     `Status: ${task.status}.`,
     "Implement this assigned task using the source repository. Follow the acceptance criteria and applicable decisions below.",
     "Use agentctl for work/knowledge queries and state updates. Do not reinterpret optional references as automatically loaded context.",
     "",
     "## Project context (included)",
-    ...projectDocs.map(render),
+    ...project.map(render),
     "",
     "## Task context (included)",
-    ...taskDocs.map(render),
+    ...related.map(render),
     "",
     "## Optional references (read only if needed)",
-    ...[...optional].sort().map((path) => `- ${path}`),
+    ...references.map((path) => `- ${path}`),
     "",
     "## Handoff",
     "Implement and test the change. Run the configured checks, report limitations, then use 'agentctl task complete' to mark implementation finished.",
     "'implemented' does not mean independently verified or accepted.",
   ].join("\n\n");
-  return {
-    task: { id: task.id, title: task.title, status: task.status, path: fileOf(task) },
-    project: projectDocs, related: taskDocs,
-    references: [...optional].sort(), prompt: instruction,
-  };
 }

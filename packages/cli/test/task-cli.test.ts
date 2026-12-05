@@ -24,7 +24,7 @@ describe("task CLI", () => {
     const unavailable = JSON.parse(output.at(-1)!);
     expect(unavailable.code).toBe("TASK_IN_PROGRESS");
     expect(cli(["task", "getcontext", "--json"])).toBe(0);
-    expect(JSON.parse(output.at(-1)!).task.status).toBe("in-progress");
+    expect(JSON.parse(output.at(-1)!)).toEqual({ id: "STORY-0001", prompt: expect.stringContaining("Status: in-progress.") });
     expect(cli(["task", "complete"])).toBe(0);
     expect(cli(["task", "claim", "next"])).toBe(2);
     expect(output.at(-1)).toContain("No pending/ready tasks");
@@ -56,7 +56,7 @@ describe("explicit ID CLI consistency", () => {
       ok: true, task: { id: task.id, title: "Chosen task", status: "in-progress" },
     });
     expect(run(["task", "getcontext", task.id, "--json"])).toBe(0);
-    expect(JSON.parse(output.at(-1)!).task.status).toBe("in-progress");
+    expect(JSON.parse(output.at(-1)!)).toEqual({ id: task.id, prompt: expect.stringContaining("Status: in-progress.") });
     expect(run(["task", "complete", task.id, "--json"])).toBe(0);
     expect(JSON.parse(output.at(-1)!)).toEqual({ id: task.id, status: "implemented" });
     expect(errors).toEqual([]);
@@ -313,9 +313,59 @@ describe("numeric story IDs", () => {
     expect(run("task", "claim", "1", "--json")).toBe(0);
     expect(json().task.id).toBe(story.id);
     expect(run("task", "getcontext", "1", "--json")).toBe(0);
-    expect(json().task.id).toBe(story.id);
+    expect(json().id).toBe(story.id);
     expect(run("task", "complete", "1", "--json")).toBe(0);
     expect(json()).toEqual({ id: story.id, status: "implemented" });
     expect(errors).toEqual([]);
+  });
+});
+
+describe("task context output modes", () => {
+  it("returns exactly one representation and preserves the rendered prompt", () => {
+    const { fs, initialize } = fixture();
+    initialize();
+    const prd = addRecord(fs, "/repo", { type: "prd", title: "Product", sections: new Map([["problem", "Unique parent requirement."]]) });
+    const story = addRecord(fs, "/repo", { type: "story", title: "Story", parent: prd.id, sections: new Map([["outcome", "Unique story outcome."]]) });
+    const output: string[] = [];
+    const errors: string[] = [];
+    const run = (...argv: string[]) => runCli(argv, {
+      fs, cwd: "/repo", output: (value) => output.push(value), error: (value) => errors.push(value),
+    });
+    expect(run("task", "claim", "1")).toBe(0);
+    expect(run("task", "getcontext")).toBe(0);
+    const prompt = output.at(-1)!;
+    expect(prompt).toContain("Unique parent requirement.");
+    expect(prompt).toContain("Unique story outcome.");
+    expect(prompt).toContain("## Handoff");
+    expect(run("task", "getcontext", "1", "--json")).toBe(0);
+    const promptJson = output.at(-1)!;
+    expect(JSON.parse(promptJson)).toEqual({ id: story.id, prompt });
+    expect(promptJson.split("Unique story outcome.")).toHaveLength(2);
+    expect(run("task", "getcontext", "--structured", "1", "--json")).toBe(0);
+    const structuredJson = output.at(-1)!;
+    const structured = JSON.parse(structuredJson);
+    expect(Object.keys(structured).sort()).toEqual(["project", "references", "related", "task"]);
+    expect(structured.task).toMatchObject({ id: story.id, status: "in-progress" });
+    expect(structured.project).toEqual(expect.arrayContaining([expect.objectContaining({ path: ".agentctl/checks.yaml" })]));
+    expect(structured.related).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: story.id, content: expect.stringContaining("Unique story outcome.") }),
+      expect.objectContaining({ id: prd.id, content: expect.stringContaining("Unique parent requirement.") }),
+    ]));
+    expect(structuredJson.split("Unique story outcome.")).toHaveLength(2);
+    expect(structuredJson).not.toContain("# Assignment:");
+    expect(errors).toEqual([]);
+    const count = output.length;
+    for (const flags of [["--structured"], ["--json", "--structured=false"], ["--json=false"], ["--json", "--bogus"]]) {
+      expect(run("task", "getcontext", ...flags)).toBe(1);
+    }
+    expect(output).toHaveLength(count);
+    expect(findRecord(fs, "/repo", story.id).status).toBe("in-progress");
+    fs.writeFileSync("/repo/.agentctl/project.yaml", "schemaVersion: 1\ncontext:\n  include: [docs/missing.md]\n");
+    for (const flags of [[], ["--json"], ["--json", "--structured"]]) {
+      expect(run("task", "getcontext", ...flags)).toBe(1);
+      expect(errors.at(-1)).toContain("Required context document is missing");
+    }
+    expect(output).toHaveLength(count);
+    expect(findRecord(fs, "/repo", story.id).status).toBe("in-progress");
   });
 });
