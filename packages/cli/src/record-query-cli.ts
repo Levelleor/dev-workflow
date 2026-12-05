@@ -233,17 +233,42 @@ export function recordLookupCommands(group: RecordGroup): CommandDefinition[] {
 
 export const workBlockersCommand: CommandDefinition = {
   name: "blockers",
-  summary: "Explain what blocks a story from being claimed.",
-  syntax: "STORY-ID [--json]",
-  details: "Uses the same dependency and eligibility rules as task claim.",
-  run({ fs, root, args, flags, emit, usage }) {
-    if (args.length !== 1 || !args[0]) throw new Error(`Usage: ${usage}`);
+  summary: "Inspect blockers for selected stories or the entire pending/ready queue.",
+  syntax: "[ID ...] [--json]",
+  details: [
+    "Supply one or more story IDs, either canonical (STORY-0054) or numeric (54).",
+    "Without IDs, report only pending/ready stories with blockers. Explicit IDs include stories with no blockers.",
+    "JSON is a map of canonical story IDs to arrays of reasons; an empty array means no per-story blockers.",
+    "Uses task claim's blocker rules, not its lifecycle or single-active-task checks.",
+    "Example: agentctl work blockers 54 55 STORY-0056 --json",
+  ].join("\n"),
+  run({ fs, root, args, flags, emit }) {
     validateFlags(flags, []);
-    const [id] = args;
+    const ids = [...new Set(args.map((id) => {
+      if (/^STORY-\d{4,}$/.test(id)) return id;
+      if (/^\d+$/.test(id)) return `STORY-${id.replace(/^0+(?=\d)/, "").padStart(4, "0")}`;
+      throw new Error(`Invalid story ID: '${id}'. Expected a numeric ID or STORY-0001.`);
+    }))];
     const records = listRecords(fs, root);
-    const task = storyById(records, id);
-    const reasons = taskBlockers(task, new Map(records.map((record) => [record.id, record])));
-    emit(flags.json ? { id, reasons } : reasons.length ? reasons.join("\n") : `No blockers for ${id}.`);
+    const all = new Map(records.map((record) => [record.id, record]));
+    const stories = new Map<string, RecordEntry[]>();
+    for (const record of records) {
+      if (record.type !== "story") continue;
+      const matches = stories.get(record.id);
+      if (matches) matches.push(record);
+      else stories.set(record.id, [record]);
+    }
+    const selected = ids.length ? ids : [...stories.keys()].filter((id) =>
+      stories.get(id)!.some((story) => story.status === "pending" || story.status === "ready"));
+    const results: [string, string[]][] = [];
+    for (const id of selected) {
+      const task = storyById(stories.get(id) ?? [], id);
+      const reasons = taskBlockers(task, all);
+      if (ids.length || reasons.length) results.push([id, reasons]);
+    }
+    emit(flags.json ? Object.fromEntries(results)
+      : results.map(([id, reasons]) => reasons.length ? `${id}: ${reasons.join("; ")}` : `No blockers for ${id}.`).join("\n")
+        || "No blocked pending/ready stories.");
     return 0;
   },
 };

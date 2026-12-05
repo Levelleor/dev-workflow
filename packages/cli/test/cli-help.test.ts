@@ -26,7 +26,7 @@ describe("command manuals", () => {
     [["work", "list"], "work list [filters] [--fields LIST] [--limit N] [--json]"],
     [["work", "search"], "work search TEXT [filters] [--fields LIST] [--limit N] [--json]"],
     [["work", "show"], "work show ID [--body] [--json]"],
-    [["work", "blockers"], "work blockers STORY-ID [--json]"],
+    [["work", "blockers"], "work blockers [ID ...] [--json]"],
     [["work", "add"], "work add --title TEXT --parent PRD-ID [--depends-on ID[,ID...]] [--blocked-by ID[,ID...]] [--status pending|ready|proposed|deferred]"],
     [["knowledge"], "knowledge <command> [args]"],
     [["knowledge", "list"], "knowledge list [filters] [--fields LIST] [--limit N] [--json]"],
