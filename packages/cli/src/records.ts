@@ -62,9 +62,13 @@ export function findRecord(fs: FileSystem, root: string, id: string): RecordEntr
   return record;
 }
 
+export const storyInitialStatuses = ["pending", "ready", "proposed", "deferred"] as const;
+export type StoryInitialStatus = typeof storyInitialStatuses[number];
+
 export type NewRecord = {
   type: RecordType;
   title: string;
+  status?: StoryInitialStatus;
   parent?: string;
   source?: string;
   related?: string[];
@@ -92,6 +96,9 @@ export function addRecord(fs: FileSystem, root: string, input: NewRecord): Recor
   const title = input.title.trim();
   if (!title) throw new Error("Title must not be empty.");
   if (/[\r\n\x00-\x1f]/.test(title)) throw new Error("Title must be a single line.");
+  if (input.status !== undefined && (input.type !== "story" || !storyInitialStatuses.includes(input.status))) {
+    throw new Error(`Initial story status must be one of: ${storyInitialStatuses.join(", ")}.`);
+  }
   const sections = renderSections(input);
   return withRecordLock(fs, root, () => {
     const { directory, prefix, initialStatus } = recordTypes[input.type];
@@ -108,7 +115,7 @@ export function addRecord(fs: FileSystem, root: string, input: NewRecord): Recor
     const id = `${prefix}-${String(Math.max(0, ...numbers) + 1).padStart(4, "0")}`;
     const file = join(dir, `${id}-${slug(title)}.md`);
     const metadata: Record<string, unknown> = {
-      id, type: input.type, status: initialStatus,
+      id, type: input.type, status: input.status ?? initialStatus,
       created_at: new Date().toISOString().slice(0, 10),
     };
     if (input.parent) metadata.parent = input.parent;
