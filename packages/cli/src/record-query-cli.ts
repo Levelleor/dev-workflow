@@ -5,6 +5,7 @@ import { findRecord, listRecords, type RecordEntry, type RecordType } from "./re
 import { knowledgeTypes } from "./record-types.js";
 import { isCalendarDate, matchesRecord, recordBody, searchRecords, storyById, walkDependencies } from "./record-query.js";
 import { taskBlockers } from "./task.js";
+import { expandStoryId } from "./story-id.js";
 
 type RecordGroup = "knowledge" | "work";
 
@@ -26,8 +27,8 @@ function filterHelp(group: RecordGroup): string {
       "Use research for evidence and findings, brainstorm for ideas, and adr for architectural decisions.",
     ] : [
       "--priority 1..5 matches story priority (default 3).",
-      "--depends-on STORY-ID finds stories that depend on this story.",
-      "--dependencies-of STORY-ID finds stories this story depends on.",
+      "--depends-on STORY-ID finds stories that depend on this story (numeric IDs accepted).",
+      "--dependencies-of STORY-ID finds stories this story depends on (numeric IDs accepted).",
       "--transitive includes indirect links. Both directions include depends_on and blocked_by.",
     ]),
     "Filters combine with AND: --status STATUS, --parent ID, --related-to ID, --source ID, --supersedes ID.",
@@ -152,7 +153,7 @@ function readList(
   const dependency = flag(flags, "depends-on");
   const dependent = flag(flags, "dependencies-of");
   if (dependency && dependent) throw new Error("Use either --depends-on or --dependencies-of.");
-  const anchor = dependency ?? dependent;
+  const anchor = expandStoryId(dependency ?? dependent);
   if (flags.transitive && !anchor) throw new Error("--transitive requires --depends-on or --dependencies-of.");
 
   const records = type
@@ -218,11 +219,11 @@ export function recordLookupCommands(group: RecordGroup): CommandDefinition[] {
       name: "show",
       summary: "Read one record by stable ID.",
       syntax: "ID [--body] [--json]",
-      details: `${bodyHelp} Use --json for structured output.`,
+      details: `${bodyHelp} Use --json for structured output.${group === "work" ? " Accepts canonical or numeric story IDs." : ""}`,
       run({ fs, root, args, flags, emit, usage }) {
         if (args.length !== 1 || !args[0]) throw new Error(`Usage: ${usage}`);
         validateFlags(flags, ["body"]);
-        const record = findRecord(fs, root, args[0]);
+        const record = findRecord(fs, root, group === "work" ? expandStoryId(args[0]) : args[0]);
         if (group === "work" && record.type !== "story") throw new Error(`Not a story: ${record.id}`);
         emit(flags.body ? recordBody(record) : flags.json ? record : fs.readFileSync(record.file, "utf8"));
         return 0;
@@ -245,8 +246,8 @@ export const workBlockersCommand: CommandDefinition = {
   run({ fs, root, args, flags, emit }) {
     validateFlags(flags, []);
     const ids = [...new Set(args.map((id) => {
-      if (/^STORY-\d{4,}$/.test(id)) return id;
-      if (/^\d+$/.test(id)) return `STORY-${id.replace(/^0+(?=\d)/, "").padStart(4, "0")}`;
+      const canonical = expandStoryId(id);
+      if (/^STORY-\d{4,}$/.test(canonical)) return canonical;
       throw new Error(`Invalid story ID: '${id}'. Expected a numeric ID or STORY-0001.`);
     }))];
     const records = listRecords(fs, root);

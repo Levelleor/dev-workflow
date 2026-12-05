@@ -54,6 +54,8 @@ MARKDOWN
 
 Repeat `--section NAME=TEXT` or `--section-file NAME=PATH` for different sections. Use `NAME=-` with a single `--section-file` to read from stdin. File paths are relative to your working directory. Links in the content are relative to the generated document. The CLI generates frontmatter and headings, and uses empty sections for omitted content. Use `task notes add` for the story's managed Notes section.
 
+**Creation JSON contract:** `work add`, `knowledge add` and `knowledge capture` return only `{ "id": "STORY-0001", "status": "pending", "file": "/project/docs/work/items/STORY-0001-example.md" }` (actual record type, status and path vary). This replaces the previous full-record response; use `work show ID --json` or `knowledge show ID --json` to retrieve metadata and body when needed. The `file` path retains its existing semantics.
+
 Run `agentctl docs lint` after direct edits. The scan checks Markdown under `docs/` and the workflow records it can reference under `workflows/`. It validates frontmatter, record IDs and relationships, task notes, repository paths, and Markdown heading anchors. It performs no network requests for external links. `doctor` includes the same diagnostics, and this repository runs the scan in its `docs` verification gate and CI.
 
 ## Record lookup
@@ -96,7 +98,7 @@ Dependency lookup uses the story IDs in `depends_on` and `blocked_by`. It follow
 }
 ```
 
-An empty automatic scan returns `{}`. Unknown, malformed or ambiguous IDs fail with exit code 1 and no partial result. The JSON indentation and other commands' response schemas are unchanged, including `task claim` diagnostics.
+An empty automatic scan returns `{}`. Unknown, malformed or ambiguous IDs fail with exit code 1 and no partial result. JSON indentation and `task claim` diagnostics are unchanged.
 
 Use `--fields` to select comma-separated fields for results. `show ID --body` returns the Markdown with no frontmatter. With `--json`, the body is returned as a JSON string. See `agentctl knowledge --help` or `agentctl work --help` for the available filters and fields.
 
@@ -148,7 +150,7 @@ agentctl task getcontext STORY-0001      # assemble full context for the claimed
 agentctl task complete STORY-0001        # mark that task implemented, not accepted
 ```
 
-Task IDs are canonical identifiers such as `STORY-0001`, not file names. All task commands use the same positional ID format; `getcontext` and `complete` may omit the ID when exactly one task is active. `claim next` selects by priority, while `claim STORY-0001` deliberately chooses that specific task and still enforces dependencies, status and single-task ownership.
+Task IDs are canonical identifiers such as `STORY-0001`, not file names. All story-specific CLI arguments accept numeric shorthand (`54` → `STORY-0054`), including task lifecycle commands, explicit note targets, `work show`, `work blockers`, dependency filters, and `work add --depends-on` / `--blocked-by`. IDs in output and stored relationships remain canonical. Mixed-record-type arguments such as `knowledge show`, `--source` and `--related` still require full IDs. For task commands, `getcontext` and `complete` may omit the ID when exactly one task is active. `claim next` selects by priority, while `claim STORY-0001` deliberately chooses that specific task and still enforces dependencies, status and single-task ownership.
 
 New stories start `pending`. Optional frontmatter includes `priority: 1` (highest) to `5` (lowest), `depends_on: [STORY-0001]`, and `blocked: true` with a non-empty `blocked_reason` string. Claimed tasks become `in-progress`; `complete` changes the status to `implemented`. Proposed and deferred stories are not claimable. Dependencies count as resolved when implemented/completed/accepted.
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { runCli } from "../src/cli.js";
-import { addRecord } from "../src/records.js";
+import { addRecord, findRecord } from "../src/records.js";
 import { fixture } from "./fixtures.js";
 
 function repository() {
@@ -62,7 +62,8 @@ describe("section-based record creation", () => {
     expect(created.error).toBe("");
     expect(created.code).toBe(0);
     const record = JSON.parse(created.output);
-    expect(record.title).toBe("Choose [SQLite]");
+    expect(record).toEqual({ id: "ADR-0001", status: "proposed", file: expect.stringContaining("/repo/docs/decisions/ADR-0001-") });
+    expect(findRecord(fs, "/repo", record.id).title).toBe("Choose [SQLite]");
     const body = call(["knowledge", "show", record.id, "--body"]);
     expect(body.output).toContain(`## Context\n\n${context.trimEnd()}\n\n## Decision\n\n${input}\n\n## Consequences\n\nExpect mode=WAL.`);
     expect(fs.readFileSync("/repo/drafts/context.md", "utf8")).toBe(context);
@@ -108,10 +109,11 @@ describe("section-based record creation", () => {
       expect(fs.existsSync("/repo/docs/work/items/STORY-0002-second.md")).toBe(false);
     }
     const created = call([
-      ...base, "--depends-on", first.id, "--blocked-by", first.id, "--section", "outcome=[Criteria](#acceptance-criteria)", "--json",
+      ...base, "--depends-on", `1,${first.id}`, "--blocked-by", "0001", "--section", "outcome=[Criteria](#acceptance-criteria)", "--json",
     ]);
     expect(created.code).toBe(0);
-    expect(JSON.parse(created.output).metadata).toMatchObject({ depends_on: [first.id], blocked_by: [first.id] });
+    expect(JSON.parse(created.output)).toEqual({ id: "STORY-0002", status: "pending", file: "/repo/docs/work/items/STORY-0002-second.md" });
+    expect(findRecord(fs, "/repo", "STORY-0002").metadata).toMatchObject({ depends_on: [first.id], blocked_by: [first.id] });
   });
 
   it("rolls back the new record when it cannot atomically update the index", () => {
