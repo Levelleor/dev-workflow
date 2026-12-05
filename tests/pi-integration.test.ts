@@ -360,7 +360,9 @@ test("rejects thresholds outside the configured repair budget", async () => {
     await project(async (cwd) => {
       modelConfig(cwd, "escalationThreshold: 2", "escalationThreshold: " + threshold);
       await assert.rejects(execute(cwd), /escalationThreshold/);
-      assert.equal(cli(cwd, ["work", "list", "--json"]).includes('"in-progress"'), false);
+      const list = JSON.parse(cli(cwd, ["work", "list", "--json"]));
+      assert.ok(Array.isArray(list.results));
+      assert.ok(list.results.every((story: { status: string }) => story.status !== "in-progress"));
     });
   }
 });

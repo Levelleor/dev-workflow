@@ -1,17 +1,17 @@
 import { flag, type Flags } from "./cli-arguments.js";
 import type { CommandDefinition } from "./cli-command.js";
 import type { FileSystem } from "./fs.js";
-import { findRecord, listRecords, type RecordEntry, type RecordType } from "./records.js";
-import { knowledgeTypes } from "./record-types.js";
+import { listRecords, type RecordEntry, type RecordType } from "./records.js";
+import { knowledgeTypes, recordTypes } from "./record-types.js";
 import { isCalendarDate, matchesRecord, recordBody, searchRecords, storyById, walkDependencies } from "./record-query.js";
 import { taskBlockers } from "./task.js";
 import { expandStoryId } from "./story-id.js";
 
 type RecordGroup = "knowledge" | "work";
 
-const recordFields = ["id", "title", "type", "status", "body"] as const;
+const recordFields = ["id", "title", "type", "status", "file", "body"] as const;
 const metadataFields = [
-  "parent", "priority", "related", "source", "supersedes", "depends_on", "blocked_by", "created_at", "accepted_at",
+  "parent", "priority", "related", "source", "supersedes", "depends_on", "blocked_by", "blocked", "blocked_reason", "created_at", "accepted_at",
 ];
 const filterFlags = [
   "type", "status", "parent", "related-to", "source", "supersedes",
@@ -55,12 +55,14 @@ export function recordLookupDetails(group: RecordGroup): string {
   return [
     filterHelp(group),
     "Search also supports the excerpt field and defaults to 10 results. Lists can use --limit.",
+    "List/search JSON always contains results; total and hasMore appear only when a limit applies.",
+    "Show accepts one or more IDs; JSON is keyed by canonical record ID.",
     bodyHelp,
     "",
     "Examples",
     `  ${searchExample(group)}`,
     `  ${listExample(group)}`,
-    `  agentctl ${group} show ${group === "work" ? "STORY-0001" : "ADR-0001"} --body`,
+    `  agentctl ${group} show ${group === "work" ? "1 2" : "ADR-0001 PRD-0001"} --fields title,status --json`,
   ].join("\n");
 }
 
@@ -112,7 +114,7 @@ function selectedFields(value: string | undefined, searching: boolean): string[]
 }
 
 function projectFields(record: RecordEntry, fields: readonly string[], excerpt?: string): Record<string, unknown> {
-  const values = { id: record.id, title: record.title, status: record.status, type: record.type, excerpt };
+  const values = { id: record.id, title: record.title, status: record.status, type: record.type, file: record.file, excerpt };
   return Object.fromEntries(fields.map((field) => {
     if (field === "body") return [field, recordBody(record)];
     const value = Object.hasOwn(values, field) ? values[field as keyof typeof values] : record.metadata[field];
@@ -172,7 +174,7 @@ function readList(
       if (!fields && command === "work" && !searching && record.metadata.parent === undefined) delete row.parent;
       return row;
     });
-    return limit === undefined ? rows : { results: rows, total: matches.length, hasMore };
+    return limit === undefined ? { results: rows } : { results: rows, total: matches.length, hasMore };
   }
 
   const lines = results.map(({ record, excerpt }) => {
@@ -187,13 +189,79 @@ function readList(
   return lines.join(fields?.includes("body") ? "\n\n" : "\n") || empty;
 }
 
+/** Collect all requested records from one index, validating the entire batch before output. */
+function resolveShowRecords(fs: FileSystem, root: string, group: RecordGroup, args: string[]): RecordEntry[] {
+  const ids = [...new Set(args.map((id) => group === "work" ? expandStoryId(id) : id))];
+  const prefixes = Object.values(recordTypes).map(({ prefix }) => prefix);
+  for (const id of ids) {
+    if (!prefixes.some((prefix) => new RegExp(`^${prefix}-\\d{4,}$`).test(id))) {
+      throw new Error(`Invalid record ID: '${id}'. Expected a canonical record ID${group === "work" ? " or numeric story ID" : ""}.`);
+    }
+  }
+  const index = new Map<string, RecordEntry[]>();
+  for (const record of listRecords(fs, root)) {
+    const matches = index.get(record.id);
+    if (matches) matches.push(record);
+    else index.set(record.id, [record]);
+  }
+  return ids.map((id) => {
+    const matches = index.get(id) ?? [];
+    if (!matches.length) throw new Error(`Unknown record: ${id}`);
+    if (matches.length > 1) throw new Error(`Multiple records use the ID ${id}.`);
+    const record = matches[0];
+    if (group === "work" && record.type !== "story") throw new Error(`Not a story: ${id}`);
+    if (group === "knowledge" && record.type === "story") throw new Error(`Not a knowledge record: ${id}`);
+    if (!id.startsWith(recordTypes[record.type].prefix + "-")) {
+      throw new Error(`Record ID and type disagree: ${id}`);
+    }
+    return record;
+  });
+}
+
+/** Canonical fields win; retain conflicting custom frontmatter in a reserved escape hatch. */
+function fullRecord(record: RecordEntry): Record<string, unknown> {
+  const canonical = { type: record.type, title: record.title, status: record.status, file: record.file, body: recordBody(record) };
+  const reserved = new Set(["id", "frontmatter", ...Object.keys(canonical)]);
+  const metadata: [string, unknown][] = [];
+  const conflicts: [string, unknown][] = [];
+  for (const [key, value] of Object.entries(record.metadata)) {
+    if (key === "id" && value === record.id) continue;
+    if (Object.hasOwn(canonical, key) && value === canonical[key as keyof typeof canonical]) continue;
+    (reserved.has(key) ? conflicts : metadata).push([key, value]);
+  }
+  return {
+    ...Object.fromEntries(metadata), ...canonical,
+    ...(conflicts.length ? { frontmatter: Object.fromEntries(conflicts) } : {}),
+  };
+}
+
+function readShow(
+  fs: FileSystem, root: string, group: RecordGroup, args: string[], flags: Flags, usage: string,
+): unknown {
+  if (!args.length) throw new Error(`Usage: ${usage}`);
+  validateFlags(flags, ["body", "fields"]);
+  const fields = selectedFields(flag(flags, "fields"), false);
+  if (flags.body && fields) throw new Error("Use either --body or --fields, not both.");
+  const records = resolveShowRecords(fs, root, group, args);
+  if (flags.json) {
+    return Object.fromEntries(records.map((record) => [
+      record.id, fields ? projectFields(record, fields) : flags.body ? recordBody(record) : fullRecord(record),
+    ]));
+  }
+  const rendered = records.map((record) => fields ? renderFields(projectFields(record, fields))
+    : flags.body ? recordBody(record) : fs.readFileSync(record.file, "utf8"));
+  if (rendered.length === 1) return rendered[0];
+  // Keep an explicit ID even when a projection does not select it.
+  return rendered.map((value, index) => `<!-- ${records[index].id} -->\n${value}`).join("\n\n---\n\n");
+}
+
 export function recordLookupCommands(group: RecordGroup): CommandDefinition[] {
   return [
     {
       name: "list",
       summary: "List records matching the supplied filters.",
       syntax: "[filters] [--fields LIST] [--limit N] [--json]",
-      details: `${filterHelp(group)}\n\nExample: ${listExample(group)}`,
+      details: `${filterHelp(group)}\nJSON contains { results }; limited lists also include total and hasMore.\n\nExample: ${listExample(group)}`,
       run({ fs, root, args, flags, emit, usage }) {
         emit(readList(fs, root, group, "list", args, flags, usage));
         return 0;
@@ -207,6 +275,7 @@ export function recordLookupCommands(group: RecordGroup): CommandDefinition[] {
         filterHelp(group),
         "Search ranks matches and includes a short excerpt. It defaults to 10 results.",
         "The excerpt field is also available with --fields.",
+        "JSON contains { results, total, hasMore }.",
         "",
         `Example: ${searchExample(group)}`,
       ].join("\n"),
@@ -217,15 +286,17 @@ export function recordLookupCommands(group: RecordGroup): CommandDefinition[] {
     },
     {
       name: "show",
-      summary: "Read one record by stable ID.",
-      syntax: "ID [--body] [--json]",
-      details: `${bodyHelp} Use --json for structured output.${group === "work" ? " Accepts canonical or numeric story IDs." : ""}`,
+      summary: "Read one or more records by stable ID.",
+      syntax: "ID [ID ...] [--body | --fields LIST] [--json]",
+      details: [
+        bodyHelp,
+        "--fields selects comma-separated names: " + [...recordFields, ...metadataFields].join(", ") + ".",
+        "Use either --body or --fields. JSON is keyed by canonical record ID, even for one record.",
+        "Field projections always return objects; absent fields are null.",
+        group === "work" ? "Accepts canonical or numeric story IDs." : "Accepts canonical knowledge record IDs.",
+      ].join("\n"),
       run({ fs, root, args, flags, emit, usage }) {
-        if (args.length !== 1 || !args[0]) throw new Error(`Usage: ${usage}`);
-        validateFlags(flags, ["body"]);
-        const record = findRecord(fs, root, group === "work" ? expandStoryId(args[0]) : args[0]);
-        if (group === "work" && record.type !== "story") throw new Error(`Not a story: ${record.id}`);
-        emit(flags.body ? recordBody(record) : flags.json ? record : fs.readFileSync(record.file, "utf8"));
+        emit(readShow(fs, root, group, args, flags, usage));
         return 0;
       },
     },

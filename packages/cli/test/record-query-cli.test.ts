@@ -46,7 +46,7 @@ describe("record lookup commands", () => {
     const options = { fs, cwd: "/templates", output: (message: string) => output.push(message) };
     expect(runCli(["knowledge", "--help"], options)).toBe(0);
     expect(output[0]).toContain('agentctl knowledge search "task claims" --type adr');
-    expect(output[0]).toContain("show ID [--body]");
+    expect(output[0]).toContain("show ID [ID ...] [--body | --fields LIST]");
     expect(output[0]).not.toContain("agentctl work");
     expect(runCli(["help", "work"], options)).toBe(0);
     expect(output[1]).toContain("--dependencies-of");
@@ -105,13 +105,13 @@ describe("record lookup commands", () => {
       "--created-before", "2024-03-01", "--accepted-since", "2024-03-10", "--accepted-before", "2024-03-11",
       "--fields", "id,created_at,accepted_at",
     ).results).toEqual([{ id: "ADR-0001", created_at: "2024-02-29", accepted_at: "2024-03-10" }]);
-    expect(json("knowledge", "list", "--supersedes", "ADR-0009", "--fields", "id")).toEqual([
+    expect(json("knowledge", "list", "--supersedes", "ADR-0009", "--fields", "id").results).toEqual([
       { id: "ADR-0001" }, { id: "ADR-0002" }, { id: "ADR-0003" },
     ]);
-    expect(json("knowledge", "list", "--created-since", "2024-03-01", "--fields", "id")).toEqual([{ id: "ADR-0002" }]);
-    expect(json("knowledge", "list", "--accepted-before", "2024-03-11", "--fields", "id"))
+    expect(json("knowledge", "list", "--created-since", "2024-03-01", "--fields", "id").results).toEqual([{ id: "ADR-0002" }]);
+    expect(json("knowledge", "list", "--accepted-before", "2024-03-11", "--fields", "id").results)
       .toEqual([{ id: "ADR-0001" }, { id: "ADR-0004" }]);
-    expect(json("knowledge", "list", "--type", "note", "--source", "STORY-0001", "--fields", "id,source"))
+    expect(json("knowledge", "list", "--type", "note", "--source", "STORY-0001", "--fields", "id,source").results)
       .toEqual([{ id: "NOTE-0001", source: "STORY-0001" }]);
   });
 
@@ -120,9 +120,9 @@ describe("record lookup commands", () => {
     const before = new Date().toISOString().slice(0, 10);
     const result = json("knowledge", "add", "--type", "adr", "--title", "New decision");
     const after = new Date().toISOString().slice(0, 10);
-    const createdAt = json("knowledge", "show", result.id).metadata.created_at;
+    const createdAt = json("knowledge", "show", result.id)[result.id].created_at;
     expect([before, after]).toContain(createdAt);
-    expect(json("knowledge", "list", "--created-since", before, "--fields", "id,created_at"))
+    expect(json("knowledge", "list", "--created-since", before, "--fields", "id,created_at").results)
       .toEqual([{ id: result.id, created_at: createdAt }]);
   });
 
@@ -138,16 +138,16 @@ describe("record lookup commands", () => {
     expect(research).toEqual({
       id: "RESEARCH-0001", status: "draft", file: "/repo/docs/knowledge/research/RESEARCH-0001-storage-options.md",
     });
-    expect(json("knowledge", "show", research.id, "--body")).toContain("## Sources");
-    expect(json("knowledge", "show", research.id, "--body")).toContain("## Findings");
+    expect(json("knowledge", "show", research.id, "--body")[research.id]).toContain("## Sources");
+    expect(json("knowledge", "show", research.id, "--body")[research.id]).toContain("## Findings");
     fs.writeFileSync(research.file, fs.readFileSync(research.file, "utf8") + "\nSQLite supports atomic commits.\n");
 
     const brainstorm = json("knowledge", "add", "--type", "brainstorm", "--title", "Explore storage designs", "--related", research.id);
     expect(brainstorm).toEqual({
       id: "BRAINSTORM-0001", status: "draft", file: "/repo/docs/knowledge/brainstorming/BRAINSTORM-0001-explore-storage-designs.md",
     });
-    expect(json("knowledge", "show", brainstorm.id).metadata.related).toEqual([research.id]);
-    expect(json("knowledge", "show", brainstorm.id, "--body")).toContain("## Ideas set aside and why");
+    expect(json("knowledge", "show", brainstorm.id)[brainstorm.id].related).toEqual([research.id]);
+    expect(json("knowledge", "show", brainstorm.id, "--body")[brainstorm.id]).toContain("## Ideas set aside and why");
     expect(fs.readFileSync("/repo/docs/knowledge/research/README.md", "utf8")).toContain("[RESEARCH-0001: Storage options]");
     expect(fs.readFileSync("/repo/docs/knowledge/brainstorming/README.md", "utf8")).toContain("[BRAINSTORM-0001: Explore storage designs]");
 
@@ -155,15 +155,15 @@ describe("record lookup commands", () => {
       .toEqual(expect.arrayContaining([{ id: research.id }, { id: brainstorm.id }]));
     expect(json("knowledge", "search", "atomic", "--type", "research").results)
       .toMatchObject([{ id: research.id, excerpt: "SQLite supports atomic commits." }]);
-    expect(json("knowledge", "list", "--type", "brainstorm", "--related-to", research.id, "--fields", "id"))
+    expect(json("knowledge", "list", "--type", "brainstorm", "--related-to", research.id, "--fields", "id").results)
       .toEqual([{ id: brainstorm.id }]);
-    expect(json("knowledge", "show", brainstorm.id, "--body")).toContain("# Explore storage designs");
+    expect(json("knowledge", "show", brainstorm.id, "--body")[brainstorm.id]).toContain("# Explore storage designs");
     expect(json("status").records).toMatchObject({ research: 1, brainstorms: 1 });
 
     const adr = json("knowledge", "add", "--type", "adr", "--title", "Choose SQLite",
       "--related", `${research.id}, ${brainstorm.id}`);
-    expect(json("knowledge", "show", adr.id).metadata.related).toEqual([research.id, brainstorm.id]);
-    expect(json("knowledge", "list", "--type", "adr", "--related-to", brainstorm.id, "--fields", "id"))
+    expect(json("knowledge", "show", adr.id)[adr.id].related).toEqual([research.id, brainstorm.id]);
+    expect(json("knowledge", "list", "--type", "adr", "--related-to", brainstorm.id, "--fields", "id").results)
       .toEqual([{ id: adr.id }]);
   });
 
@@ -172,7 +172,7 @@ describe("record lookup commands", () => {
     const add = ["knowledge", "add", "--type", "research", "--title", "Storage options"];
     expect(call(...add, "--related", "ADR-9999")).toMatchObject({ code: 1, error: "Unknown related record: ADR-9999" });
     expect(call(...add, "--related", "ADR-0001,")).toMatchObject({ code: 1, error: expect.stringContaining("comma-separated") });
-    expect(json("knowledge", "list", "--type", "research")).toEqual([]);
+    expect(json("knowledge", "list", "--type", "research").results).toEqual([]);
   });
 
   it("searches stories and uses the scheduler's default priority", () => {
@@ -193,12 +193,12 @@ describe("record lookup commands", () => {
     record("story", "STORY-0002", "Follow-up", "Follow-up details.", { depends_on: ["STORY-0001"] });
     record("story", "STORY-0003", "Leaf", "", { blocked_by: ["STORY-0002", "STORY-9999"] });
     record("story", "STORY-0004", "Other", "");
-    expect(json("work", "list", "--depends-on", "STORY-0001", "--fields", "id")).toEqual([{ id: "STORY-0002" }]);
-    expect(json("work", "list", "--depends-on", "STORY-0001", "--transitive", "--fields", "id"))
+    expect(json("work", "list", "--depends-on", "STORY-0001", "--fields", "id").results).toEqual([{ id: "STORY-0002" }]);
+    expect(json("work", "list", "--depends-on", "STORY-0001", "--transitive", "--fields", "id").results)
       .toEqual([{ id: "STORY-0002" }, { id: "STORY-0003" }]);
-    expect(json("work", "list", "--dependencies-of", "STORY-0003", "--fields", "id,title,body"))
+    expect(json("work", "list", "--dependencies-of", "STORY-0003", "--fields", "id,title,body").results)
       .toEqual([{ id: "STORY-0002", title: "Follow-up", body: "# Follow-up\n\nFollow-up details.\n" }]);
-    expect(json("work", "list", "--dependencies-of", "STORY-0003", "--status", "implemented", "--transitive", "--fields", "id"))
+    expect(json("work", "list", "--dependencies-of", "STORY-0003", "--status", "implemented", "--transitive", "--fields", "id").results)
       .toEqual([{ id: "STORY-0001" }]);
     expect(call("work", "list", "--dependencies-of", "STORY-0002", "--fields", "id,title,body").output)
       .toBe("STORY-0001\tFoundation\n# Foundation\n\nFoundation details.");
@@ -210,7 +210,7 @@ describe("record lookup commands", () => {
     record("story", "STORY-0002", "Two", "", { depends_on: ["STORY-0003", "STORY-0001"] });
     record("story", "STORY-0003", "Three", "", { depends_on: ["STORY-0001"] });
     for (const flag of ["--depends-on", "--dependencies-of"]) {
-      expect(json("work", "list", flag, "STORY-0001", "--transitive", "--fields", "id"))
+      expect(json("work", "list", flag, "STORY-0001", "--transitive", "--fields", "id").results)
         .toEqual([{ id: "STORY-0002" }, { id: "STORY-0003" }]);
     }
   });
@@ -229,7 +229,7 @@ describe("record lookup commands", () => {
     const claim = call("task", "claim", "STORY-0002", "--json");
     expect(claim.code).toBe(2);
     expect(JSON.parse(claim.output).blocked).toEqual([{ id: "STORY-0002", reasons: blockers["STORY-0002"] }]);
-    expect(json("work", "show", "STORY-0002").status).toBe("pending");
+    expect(json("work", "show", "STORY-0002")["STORY-0002"].status).toBe("pending");
     expect(call("work", "blockers", "STORY-0001").output).toBe("No blockers for STORY-0001.");
   });
 
@@ -246,7 +246,7 @@ describe("record lookup commands", () => {
     expect(json("work", "blockers", "55")).toEqual({ "STORY-0055": [] });
     expect(call("work", "blockers", "54", "55").output).toBe("STORY-0054: Awaiting approval\nNo blockers for STORY-0055.");
     expect(fs.readFileSync("/repo/docs/work/items/STORY-0054.md", "utf8")).toBe(before);
-    expect(json("work", "show", "STORY-0054").status).toBe("pending");
+    expect(json("work", "show", "STORY-0054")["STORY-0054"].status).toBe("pending");
   });
 
   it("discovers only blocked pending/ready stories, even with active work", () => {
@@ -300,9 +300,9 @@ describe("record lookup commands", () => {
     record("prd", "PRD-0001", "Product");
     record("story", "STORY-0001", "First", "", { parent: "PRD-0001" });
     record("story", "STORY-0002", "Second", "", { parent: "PRD-0001", depends_on: ["STORY-0001"] });
-    expect(json("work", "show", "0001")).toEqual(json("work", "show", "STORY-0001"));
-    expect(json("work", "list", "--depends-on", "1", "--fields", "id")).toEqual([{ id: "STORY-0002" }]);
-    expect(json("work", "list", "--dependencies-of", "2", "--fields", "id")).toEqual([{ id: "STORY-0001" }]);
+    expect(json("work", "show", "0001")["STORY-0001"]).toEqual(json("work", "show", "STORY-0001")["STORY-0001"]);
+    expect(json("work", "list", "--depends-on", "1", "--fields", "id").results).toEqual([{ id: "STORY-0002" }]);
+    expect(json("work", "list", "--dependencies-of", "2", "--fields", "id").results).toEqual([{ id: "STORY-0001" }]);
     expect(call("knowledge", "show", "1", "--json").code).toBe(1);
     expect(call("work", "show", "PRD-0001", "--json").code).toBe(1);
   });
@@ -315,23 +315,117 @@ describe("record lookup commands", () => {
     expect(story).toEqual({ id: "STORY-0001", status: "pending", file: "/repo/docs/work/items/STORY-0001-feature.md" });
     const note = json("knowledge", "capture", "Discovery", "--source", story.id, "--section", "discovery=Long discovery");
     expect(note).toEqual({ id: "NOTE-0001", status: "inbox", file: "/repo/docs/knowledge/inbox/NOTE-0001-discovery.md" });
-    expect(json("knowledge", "show", prd.id, "--body")).toContain("Long description");
-    expect(json("work", "show", "1", "--body")).toContain("Long outcome");
-    expect(json("knowledge", "show", note.id, "--body")).toContain("Long discovery");
+    expect(json("knowledge", "show", prd.id, "--body")[prd.id]).toContain("Long description");
+    expect(json("work", "show", "1", "--body")["STORY-0001"]).toContain("Long outcome");
+    expect(json("knowledge", "show", note.id, "--body")[note.id]).toContain("Long discovery");
   });
 
-  it("reads a body directly while preserving the existing show and list formats", () => {
+  it("reads a body directly with the new JSON contracts and unchanged plain output", () => {
     const { record, call, json } = repository();
     record("adr", "ADR-0001", "Use SQLite", "## Decision\n\nUse SQLite.");
     record("story", "STORY-0001", "Add storage", "", { parent: "PRD-0001" });
     const body = "# Use SQLite\n\n## Decision\n\nUse SQLite.\n";
     expect(call("knowledge", "show", "ADR-0001", "--body").output).toBe(body);
-    expect(json("knowledge", "show", "ADR-0001", "--body")).toBe(body);
+    expect(json("knowledge", "show", "ADR-0001", "--body")).toEqual({ "ADR-0001": body });
     expect(call("knowledge", "show", "ADR-0001").output).toMatch(/^---\nid: ADR-0001\n/);
-    expect(json("knowledge", "show", "ADR-0001")).toMatchObject({ body: `\n${body}`, metadata: { id: "ADR-0001" } });
+    expect(json("knowledge", "show", "ADR-0001")).toEqual({ "ADR-0001": {
+      type: "adr", title: "Use SQLite", status: "pending", file: "/repo/docs/decisions/ADR-0001.md", body,
+    } });
     expect(call("work", "show", "STORY-0001", "--body").output).toBe("# Add storage\n\n\n");
-    expect(json("knowledge", "list")).toEqual([{ id: "ADR-0001", title: "Use SQLite", type: "adr", status: "pending" }]);
-    expect(json("work", "list")).toEqual([{ id: "STORY-0001", title: "Add storage", status: "pending", parent: "PRD-0001" }]);
+    expect(json("knowledge", "list")).toEqual({ results: [{ id: "ADR-0001", title: "Use SQLite", type: "adr", status: "pending" }] });
+    expect(json("work", "list")).toEqual({ results: [{ id: "STORY-0001", title: "Add storage", status: "pending", parent: "PRD-0001" }] });
+  });
+
+  it("batches records in request order with canonical IDs and stable projection objects", () => {
+    const { fs, record, json, call } = repository();
+    record("story", "STORY-0054", "Cache", "Cache outcome.", { parent: "PRD-0001", blocked: true, blocked_reason: "Approval", custom: { owner: "Team A" } });
+    record("story", "STORY-0055", "Logging", "Log outcome.", { status: "implemented" });
+    record("prd", "PRD-0001", "Product", "Product requirements.");
+    record("adr", "ADR-0001", "Decision", "Decision details.");
+    const full = json("work", "show", "55", "0054", "STORY-0055", "54");
+    expect(Object.keys(full)).toEqual(["STORY-0055", "STORY-0054"]);
+    expect(full["STORY-0054"]).toEqual({
+      type: "story", title: "Cache", status: "pending", parent: "PRD-0001",
+      blocked: true, blocked_reason: "Approval", custom: { owner: "Team A" },
+      file: "/repo/docs/work/items/STORY-0054.md", body: "# Cache\n\nCache outcome.\n",
+    });
+    expect(json("work", "show", "54")).toEqual({ "STORY-0054": full["STORY-0054"] });
+    expect(json("work", "show", "54", "55", "--fields", "status")).toEqual({
+      "STORY-0054": { status: "pending" }, "STORY-0055": { status: "implemented" },
+    });
+    expect(json("work", "show", "54", "--fields", "status")).toEqual({ "STORY-0054": { status: "pending" } });
+    expect(json("work", "show", "54", "55", "--fields", "parent,blocked_reason")).toEqual({
+      "STORY-0054": { parent: "PRD-0001", blocked_reason: "Approval" },
+      "STORY-0055": { parent: null, blocked_reason: null },
+    });
+    expect(json("work", "show", "54", "--fields", "id,file")).toEqual({
+      "STORY-0054": { id: "STORY-0054", file: "/repo/docs/work/items/STORY-0054.md" },
+    });
+    expect(json("work", "show", "54", "55", "--body")).toEqual({
+      "STORY-0054": "# Cache\n\nCache outcome.\n", "STORY-0055": "# Logging\n\nLog outcome.\n",
+    });
+    expect(Object.keys(json("knowledge", "show", "PRD-0001", "ADR-0001", "PRD-0001"))).toEqual(["PRD-0001", "ADR-0001"]);
+    expect(call("work", "show", "54").output).toBe(fs.readFileSync("/repo/docs/work/items/STORY-0054.md", "utf8"));
+    expect(call("work", "show", "54", "55", "--body").output).toBe(
+      "<!-- STORY-0054 -->\n# Cache\n\nCache outcome.\n\n\n---\n\n<!-- STORY-0055 -->\n# Logging\n\nLog outcome.\n",
+    );
+    expect(call("work", "show", "54", "55", "--fields", "status").output).toBe(
+      "<!-- STORY-0054 -->\npending\n\n---\n\n<!-- STORY-0055 -->\nimplemented",
+    );
+  });
+
+  it("preserves conflicting custom frontmatter separately from canonical fields", () => {
+    const { record, json } = repository();
+    record("adr", "ADR-0001", "Canonical title", "Canonical body.", {
+      title: "Custom title", file: "Custom path", body: "Custom body", frontmatter: { source: "Custom value" },
+    });
+    expect(json("knowledge", "show", "ADR-0001")).toEqual({
+      "ADR-0001": {
+        type: "adr", title: "Canonical title", status: "pending", file: "/repo/docs/decisions/ADR-0001.md",
+        body: "# Canonical title\n\nCanonical body.\n",
+        frontmatter: { title: "Custom title", file: "Custom path", body: "Custom body", frontmatter: { source: "Custom value" } },
+      },
+    });
+  });
+
+  it("rejects invalid batches before emitting any output", () => {
+    const { fs, record, call } = repository();
+    record("story", "STORY-0001", "One");
+    record("prd", "PRD-0001", "Product");
+    for (const args of [
+      ["work", "show"], ["work", "show", "1", "9999"], ["work", "show", "1", "1.5"],
+      ["work", "show", "1", "PRD-0001"], ["knowledge", "show", "PRD-0001", "STORY-0001"],
+      ["knowledge", "show", "1"], ["work", "show", "1", "--body", "--fields", "status"],
+      ["work", "show", "1", "--fields", "unknown"], ["work", "show", "1", "--fields", "excerpt"],
+    ]) {
+      expect(call(...args, "--json")).toMatchObject({ code: 1, output: "", error: expect.any(String) });
+      expect(call(...args)).toMatchObject({ code: 1, output: "" });
+    }
+    fs.writeFileSync("/repo/docs/work/items/STORY-0001-duplicate.md", fs.readFileSync("/repo/docs/work/items/STORY-0001.md", "utf8"));
+    expect(call("work", "show", "1", "--json")).toMatchObject({
+      code: 1, output: "", error: expect.stringContaining("Multiple records use the ID STORY-0001"),
+    });
+  });
+
+  it("keeps a results envelope with pagination metadata only for limited queries", () => {
+    const { record, json } = repository();
+    for (const group of ["work", "knowledge"]) {
+      expect(json(group, "list")).toEqual({ results: [] });
+      expect(json(group, "list", "--limit", "1")).toEqual({ results: [], total: 0, hasMore: false });
+      expect(json(group, "search", "none")).toEqual({ results: [], total: 0, hasMore: false });
+    }
+    record("story", "STORY-0001", "Cache");
+    record("story", "STORY-0002", "Cache");
+    record("adr", "ADR-0001", "Cache");
+    for (const [group, ids] of [["work", ["STORY-0001", "STORY-0002"]], ["knowledge", ["ADR-0001"]]] as const) {
+      const results = ids.map((id) => ({ id }));
+      expect(json(group, "list", "--fields", "id")).toEqual({ results });
+      expect(json(group, "list", "--fields", "id", "--limit", "1")).toEqual({
+        results: results.slice(0, 1), total: results.length, hasMore: results.length > 1,
+      });
+      expect(json(group, "search", "cache", "--fields", "id")).toEqual({ results, total: results.length, hasMore: false });
+      expect(json(group, "list", "--fields", "id,status")).toEqual({ results: ids.map((id) => ({ id, status: "pending" })) });
+    }
   });
 
   it.each([

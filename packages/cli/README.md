@@ -81,7 +81,7 @@ agentctl work blockers 1 2 STORY-0003 --json
 agentctl work blockers --json
 ```
 
-Search matches all words case-insensitively across a record's ID, title, and body. It ranks title matches higher and returns a short matching excerpt when available. Search defaults to 10 results. Use `--limit N` to change the search limit or cap a list. Search and limited lists return `{ results, total, hasMore }` in JSON. Lists without a limit return arrays.
+Search matches all words case-insensitively across a record's ID, title, and body. It ranks title matches higher and returns a short matching excerpt when available. Search defaults to 10 results. Use `--limit N` to change the search limit or cap a list. All list and search commands return a JSON object with a `results` array, including empty results. Search and explicitly limited lists also include `total` (all matching records before limiting) and `hasMore` (whether matching records were omitted). Unlimited lists return only `{ results }`.
 
 Filters combine with AND. Use `--related-to ID` and `--supersedes ID` to match IDs in those frontmatter lists, and `--source ID` or `--parent ID` to match a record's source or parent. Stories also support `--priority 1..5`, with missing priority treated as 3.
 
@@ -100,7 +100,25 @@ Dependency lookup uses the story IDs in `depends_on` and `blocked_by`. It follow
 
 An empty automatic scan returns `{}`. Unknown, malformed or ambiguous IDs fail with exit code 1 and no partial result. JSON indentation and `task claim` diagnostics are unchanged.
 
-Use `--fields` to select comma-separated fields for results. `show ID --body` returns the Markdown with no frontmatter. With `--json`, the body is returned as a JSON string. See `agentctl knowledge --help` or `agentctl work --help` for the available filters and fields.
+Use `--fields` to select comma-separated fields for show, list and search results. Every projected record is an object, even with one field; explicitly selected but absent fields are `null`. `file`, `blocked` and `blocked_reason` are also available; `excerpt` is search-only.
+
+Both show commands accept one or more IDs, deduplicate aliases and preserve request order. `work show` accepts numeric story IDs, while `knowledge show` accepts canonical IDs for knowledge records. Missing, invalid, ambiguous or incompatible IDs fail without partial output.
+
+```sh
+agentctl work show 54 55 --fields status --json
+agentctl knowledge show PRD-0001 ADR-0001 --body --json
+```
+
+```json
+{
+  "STORY-0054": {"status": "pending"},
+  "STORY-0055": {"status": "implemented"}
+}
+```
+
+Full show JSON uses the same canonical ID keys, with flattened frontmatter, canonical type/title/status/file/body and no redundant ID. The body has no frontmatter or leading blank lines. Custom metadata is retained; canonical properties take precedence, and conflicting custom values (including a custom `frontmatter` property) are preserved in a reserved `frontmatter` object only when needed. Identical redundant values are omitted. The absolute file path is unchanged. Explicit `--fields id` still returns an ID field. `--body --json` returns an ID-keyed map of Markdown strings; it cannot be combined with `--fields`. Single-record plain Markdown output is unchanged; batched plain output labels and separates records.
+
+**JSON migration:** Consumers of the previous single-record JSON must access `response[id]` instead of `response`; frontmatter fields are directly on that record. Body-only callers also access `response[id]`. Unlimited list callers must use `response.results` instead of treating the response as an array. Limited list and search envelopes are unchanged. See `agentctl knowledge --help` or `agentctl work --help` for available filters and fields.
 
 ## Development
 

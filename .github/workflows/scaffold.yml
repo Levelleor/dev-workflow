@@ -43,6 +43,10 @@ jobs:
           fi
           (cd "$tmp" && node "$cli" config show --json > "$tmp/settings.json")
           node -e 'const d=require(process.argv[1]); if (!d.models.roles || d.models.repairRetries !== 2 || d.models.reviewRetries !== 2) process.exit(1)' "$tmp/settings.json"
+          (cd "$tmp" && node "$cli" work show 1 2 --fields status --json > "$tmp/story-batch.json")
+          node -e 'const d=require(process.argv[1]); if (Object.keys(d).length !== 2 || d["STORY-0001"].status !== "pending" || d["STORY-0002"].status !== "in-progress") process.exit(1)' "$tmp/story-batch.json"
+          (cd "$tmp" && node "$cli" work list --fields id --json > "$tmp/story-list.json")
+          node -e 'const d=require(process.argv[1]); if (Object.keys(d).join() !== "results" || d.results.length !== 2) process.exit(1)' "$tmp/story-list.json"
           (cd "$tmp" && node "$cli" task getcontext STORY-0002 > "$tmp/resumed-prompt.md")
           grep -q "Explicitly selected" "$tmp/resumed-prompt.md"
           grep -q "Smoke product" "$tmp/resumed-prompt.md"

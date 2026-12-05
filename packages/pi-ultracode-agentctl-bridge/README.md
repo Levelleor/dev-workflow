@@ -4,6 +4,8 @@ Pi extension providing **only** `agentctl.read`, `agentctl.write` and `agentctl.
 
 The workflow VM never receives Node APIs or arbitrary commands. The extension constructs fixed, validated agentctl CLI arguments and launches only the compiled agentctl entry point using `execFile(process.execPath, ..., {shell:false})`. Arbitrary executable names, raw argv, paths, shell snippets or flags cannot be passed to the bridge. Gate execution *does* execute commands configured in the trusted repository's verification policy, deliberately and as a write-effect capability.
 
+The `agentctl.read` list operation returns `{ results: [...] }` in its value, matching `work list --json`. Consumers must access `value.results` instead of treating the value as an array. The bridge forwards the CLI envelope unchanged.
+
 The `agentctl.read` context operation returns `{ id, prompt }` in its value, matching `task getcontext --json`. The workflow validates the returned story ID before using the prompt. Update the workflow and CLI together when upgrading from the former combined context schema.
 
 ## Installation and grants
