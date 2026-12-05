@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { flag, idList, requireArg, type SectionArgument } from "./cli-arguments.js";
 import type { CommandDefinition } from "./cli-command.js";
 import type { FileSystem } from "./fs.js";
-import { addRecord } from "./records.js";
+import { addRecord, storyInitialStatuses, type StoryInitialStatus } from "./records.js";
 import { knowledgeAddTypes, recordTypes, type RecordType } from "./record-types.js";
 
 const sectionOptions = "\n       [--section NAME=TEXT] [--section-file NAME=PATH|-] [--json]";
@@ -39,7 +39,7 @@ function recordCreationDetails(kind: "work" | "knowledge" | "capture", type?: st
     "Repeat these options for different sections. Omitted sections start empty.",
     "Use Markdown lists, quotes, code fences, links, and headings of level three or deeper inside sections.",
     "Resolve links from the generated record's directory. See the returned path or use show ID --body to read it.",
-    ...(kind === "work" ? ["Use agentctl task notes add for the managed Notes section."] : []),
+    ...(kind === "work" ? ["New stories default to pending. Use --status deferred to record work for later, or --status proposed to await approval.", "Use agentctl task notes add for the managed Notes section."] : []),
     "",
     "Available sections by type and output directory",
     ...types.map((name) => `  ${name} (${recordTypes[name].directory}/)  ${Object.keys(recordTypes[name].sections).join(", ")}`),
@@ -85,13 +85,17 @@ function readSections(
 export const workAddCommand: CommandDefinition = {
   name: "add",
   summary: "Create a story under a product requirement.",
-  syntax: "--title TEXT --parent PRD-ID [--depends-on ID[,ID...]] [--blocked-by ID[,ID...]]" + sectionOptions,
+  syntax: "--title TEXT --parent PRD-ID [--depends-on ID[,ID...]] [--blocked-by ID[,ID...]] [--status pending|ready|proposed|deferred]" + sectionOptions,
   details: () => recordCreationDetails("work"),
   acceptsSections: true,
   run({ args, flags, sections, fs, root, cwd, stdin, json, emit, usage }) {
     if (args.length) throw new Error("Unexpected argument. See 'agentctl work add -h'.");
+    const status = flag(flags, "status");
+    if (Object.hasOwn(flags, "status") && !storyInitialStatuses.some((candidate) => candidate === status)) {
+      throw new Error(`--status requires one of: ${storyInitialStatuses.join(", ")}.`);
+    }
     const record = addRecord(fs, root, {
-      type: "story", title: requireArg(flag(flags, "title"), usage),
+      type: "story", status: status as StoryInitialStatus | undefined, title: requireArg(flag(flags, "title"), usage),
       parent: flag(flags, "parent"),
       dependsOn: idList(flags, "depends-on"), blockedBy: idList(flags, "blocked-by"),
       sections: readSections("story", sections, fs, cwd, stdin),

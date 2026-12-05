@@ -1,7 +1,7 @@
 import type { Flags } from "./cli-arguments.js";
 import type { CommandDefinition } from "./cli-command.js";
 import { addTaskNote, listTaskNotes, removeTaskNote } from "./task-notes.js";
-import { claimTask, completeTask, getActiveTaskContext } from "./task.js";
+import { claimTask, completeTask, deferTask, resumeTask, getActiveTaskContext } from "./task.js";
 
 function requirePositionalId(flags: Flags): void {
   if (Object.hasOwn(flags, "id")) throw new Error("Use positional task IDs, e.g. 'agentctl task claim STORY-0001'.");
@@ -59,14 +59,41 @@ const notes: CommandDefinition = {
 
 export const taskCommand: CommandDefinition = {
   name: "task",
-  summary: "Claim work, get task context, mark implementation complete, or manage notes.",
+  summary: "Claim work, get task context, mark implementation complete, defer or resume work, or manage notes.",
   details: [
     "Use positional task IDs in STORY-0001 format.",
     "Task lifecycle: pending or ready → in-progress → implemented. Verification and acceptance are separate.",
     "Only one task can be in progress per working tree.",
+    "Deferred stories are not claimable until resumed to pending.",
   ].join("\n"),
   children: [
     notes,
+    {
+      name: "defer",
+      summary: "Postpone a story and remove it from the implementation queue.",
+      syntax: "ID [--json]",
+      details: "Accepts proposed, pending, ready, or in-progress stories. Deferring in-progress work releases the task slot but does not undo file changes. Stop any active worker before deferring.",
+      run({ args, flags, fs, root, json, emit, usage }) {
+        requirePositionalId(flags);
+        if (args.length !== 1) throw new Error(`Usage: ${usage}`);
+        const task = deferTask(fs, root, args[0]);
+        emit(json ? { id: task.id, status: task.status } : `${task.id} marked deferred.`);
+        return 0;
+      },
+    },
+    {
+      name: "resume",
+      summary: "Return a deferred story to the pending queue.",
+      syntax: "ID [--json]",
+      details: "Only deferred stories can be resumed. This does not claim work or bypass dependencies.",
+      run({ args, flags, fs, root, json, emit, usage }) {
+        requirePositionalId(flags);
+        if (args.length !== 1) throw new Error(`Usage: ${usage}`);
+        const task = resumeTask(fs, root, args[0]);
+        emit(json ? { id: task.id, status: task.status } : `${task.id} marked pending.`);
+        return 0;
+      },
+    },
     {
       name: "claim",
       summary: "Claim a task and return its ID and status.",
@@ -74,7 +101,7 @@ export const taskCommand: CommandDefinition = {
       details: [
         "Use next to select by priority from 1 to 5 (1 is highest, 3 is the default), then by stable ID.",
         "An explicit ID bypasses priority. Dependencies must be implemented, completed, or accepted.",
-        "Proposed tasks cannot be claimed. An unavailable claim exits with status 2 and explains the blockers.",
+        "Proposed and deferred tasks cannot be claimed. An unavailable claim exits with status 2 and explains the blockers.",
         "After claiming, use agentctl task getcontext to read the implementation context.",
         "",
         "Example: agentctl task claim next",

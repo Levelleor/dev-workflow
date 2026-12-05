@@ -138,7 +138,18 @@ agentctl task complete STORY-0001        # mark that task implemented, not accep
 
 Task IDs are canonical identifiers such as `STORY-0001`, not file names. All task commands use the same positional ID format; `getcontext` and `complete` may omit the ID when exactly one task is active. `claim next` selects by priority, while `claim STORY-0001` deliberately chooses that specific task and still enforces dependencies, status and single-task ownership.
 
-New stories start `pending`. Optional frontmatter includes `priority: 1` (highest) to `5` (lowest), `depends_on: [STORY-0001]`, and `blocked: true`. Claimed tasks become `in-progress`; `complete` changes the status to `implemented`. Proposed stories are not claimable. Dependencies count as resolved when implemented/completed/accepted.
+New stories start `pending`. Optional frontmatter includes `priority: 1` (highest) to `5` (lowest), `depends_on: [STORY-0001]`, and `blocked: true`. Claimed tasks become `in-progress`; `complete` changes the status to `implemented`. Proposed and deferred stories are not claimable. Dependencies count as resolved when implemented/completed/accepted.
+
+To record a story for future consideration or postpone existing work:
+
+```sh
+agentctl work add --title "Explore caching" --parent PRD-0001 --status deferred
+agentctl task defer STORY-0001
+agentctl work list --status deferred
+agentctl task resume STORY-0001
+```
+
+Creation accepts `pending` (default), `ready`, `proposed`, or `deferred`. Defer accepts proposed, pending, ready, and in-progress stories; stop any running worker first, since deferring an active story releases its task slot without reverting changes. Resume accepts only deferred stories and returns them to pending without claiming them. Existing dependency, priority, and ownership checks still apply at claim time. Both transition commands require an explicit story ID and support `--json`. Deferred work is excluded from active counts and does not resolve dependencies.
 
 `.agentctl/project.yaml` defines `context.include` for common project documents and `context.reference` for optional paths. The complete prompt embeds the story, parent PRD, relevant accepted decisions and active task plan where present. Missing essential context makes `getcontext` fail, but the claim remains in-progress; correct the missing document and retry with the same ID. `agentctl config show --json` returns the configured models, optional thinking levels and retry budgets together; task context and gate reads remain separate.
 

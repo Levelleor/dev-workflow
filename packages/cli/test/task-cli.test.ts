@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fixture } from "./fixtures.js";
 import { runCli } from "../src/cli.js";
-import { addRecord } from "../src/records.js";
+import { addRecord, findRecord } from "../src/records.js";
 
 describe("task CLI", () => {
   it("prints compact claim metadata and gets the full context in a separate command", () => {
@@ -83,5 +83,91 @@ describe("explicit ID CLI consistency", () => {
     expect(run(["task", "getcontext", "STORY-0001", "STORY-0002"])).toBe(1);
     expect(errors.at(-1)).toContain("Usage:");
     expect(run(["task", "claim", "next", "STORY-0001"])).toBe(1);
+  });
+});
+
+describe("deferred stories", () => {
+  function setup() {
+    const { fs, initialize } = fixture();
+    initialize();
+    const prd = addRecord(fs, "/repo", { type: "prd", title: "Product" });
+    const output: string[] = [];
+    const errors: string[] = [];
+    const run = (argv: string[]) => runCli(argv, {
+      fs, cwd: "/repo", output: (value) => output.push(value), error: (value) => errors.push(value),
+    });
+    return { fs, prd, run, output, errors, last: () => JSON.parse(output.at(-1)!) };
+  }
+
+  it("creates a deferred story, filters it, excludes it from active counts and claims, and resumes it", () => {
+    const { fs, prd, run, output, last, errors } = setup();
+    expect(run(["work", "add", "--title", "Later", "--parent", prd.id, "--status", "deferred", "--section", "outcome=Keep this idea", "--json"])).toBe(0);
+    const id = last().id;
+    expect(last().status).toBe("deferred");
+    const original = fs.readFileSync(findRecord(fs, "/repo", id).file, "utf8");
+    expect(run(["status", "--json"])).toBe(0);
+    expect(last().activeStories).toBe(0);
+    expect(run(["work", "list", "--status", "deferred"])).toBe(0);
+    expect(output.at(-1)).toContain(id);
+    expect(run(["task", "claim", "next", "--json"])).toBe(2);
+    expect(last().code).toBe("NO_READY_TASKS");
+    expect(last().message).toContain("deferred");
+    expect(run(["task", "claim", id, "--json"])).toBe(2);
+    expect(last().code).toBe("TASK_NOT_READY");
+    expect(run(["task", "resume", id, "--json"])).toBe(0);
+    expect(last()).toEqual({ id, status: "pending" });
+    expect(fs.readFileSync(findRecord(fs, "/repo", id).file, "utf8")).toBe(original.replace("status: deferred", "status: pending"));
+    expect(run(["task", "claim", "next", "--json"])).toBe(0);
+    expect(last().task.id).toBe(id);
+    expect(errors).toEqual([]);
+  });
+
+  it("defers existing work and releases an explicitly deferred active task without resolving dependencies", () => {
+    const { fs, prd, run, last } = setup();
+    const first = addRecord(fs, "/repo", { type: "story", title: "First", parent: prd.id });
+    const dependent = addRecord(fs, "/repo", { type: "story", title: "Dependent", parent: prd.id, dependsOn: [first.id] });
+    expect(run(["task", "defer", first.id, "--json"])).toBe(0);
+    expect(last()).toEqual({ id: first.id, status: "deferred" });
+    expect(run(["task", "claim", "next", "--json"])).toBe(2);
+    expect(last().code).toBe("ALL_BLOCKED");
+    expect(run(["task", "resume", first.id])).toBe(0);
+    expect(run(["task", "claim", first.id])).toBe(0);
+    expect(run(["task", "defer", first.id])).toBe(0);
+    expect(run(["task", "claim", dependent.id, "--json"])).toBe(2);
+    expect(last().code).toBe("TASK_BLOCKED");
+    expect(findRecord(fs, "/repo", first.id).status).toBe("deferred");
+  });
+
+  it("preserves the default and rejects invalid initial statuses and transitions", () => {
+    const { fs, prd, run, last, errors } = setup();
+    const create = ["work", "add", "--title", "Default", "--parent", prd.id];
+    for (const invalid of ["implemented", "in-progress", "deffered", ""]) {
+      expect(run([...create, "--status", invalid])).toBe(1);
+    }
+    expect(run([...create, "--status"])).toBe(1);
+    expect(run([...create, "--json"])).toBe(0);
+    const id = last().id;
+    expect(id).toBe("STORY-0001");
+    expect(last().status).toBe("pending");
+    expect(run(["task", "resume", id])).toBe(1);
+    expect(run(["task", "defer", "STORY-9999"])).toBe(1);
+    expect(run(["task", "defer", "next"])).toBe(1);
+    expect(run(["task", "defer", "--id", id])).toBe(1);
+    expect(run(["task", "claim", id])).toBe(0);
+    expect(run(["task", "complete", id])).toBe(0);
+    expect(run(["task", "defer", id])).toBe(1);
+    expect(findRecord(fs, "/repo", id).status).toBe("implemented");
+    expect(errors.at(-1)).toContain("Cannot defer");
+  });
+
+  it.each(["ready", "proposed"] as const)("supports creating and deferring %s stories", (status) => {
+    const { prd, run, last } = setup();
+    expect(run(["work", "add", "--title", "Idea", "--parent", prd.id, "--status", status, "--json"])).toBe(0);
+    const id = last().id;
+    expect(last().status).toBe(status);
+    expect(run(["task", "defer", id, "--json"])).toBe(0);
+    expect(last().status).toBe("deferred");
+    expect(run(["task", "defer", id])).toBe(1);
+    expect(run(["task", "resume", id])).toBe(0);
   });
 });

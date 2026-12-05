@@ -5,6 +5,7 @@ import { listRecords, type RecordEntry } from "./records.js";
 import { buildTaskContext, type TaskContext } from "./context.js";
 
 const available = new Set(["pending", "ready"]);
+const deferrable = new Set(["proposed", "pending", "ready", "in-progress"]);
 const done = new Set(["implemented", "accepted", "completed"]);
 
 export type BlockedTask = { id: string; reasons: string[] };
@@ -73,11 +74,14 @@ export function selectNextTask(fs: FileSystem, root: string): TaskSelection {
   const candidates = stories.filter((task) => available.has(task.status));
   if (!candidates.length) {
     const proposed = stories.filter((task) => task.status === "proposed").length;
+    const deferred = stories.filter((task) => task.status === "deferred").length;
     return {
-      ok: false, code: proposed ? "NO_READY_TASKS" : "NO_PENDING_TASKS",
-      message: proposed
-        ? `No pending/ready tasks. ${proposed} proposed task(s) must be made pending before claiming.`
-        : "No pending/ready tasks remain.",
+      ok: false, code: proposed || deferred ? "NO_READY_TASKS" : "NO_PENDING_TASKS",
+      message: [
+        proposed || deferred ? "No pending/ready tasks." : "No pending/ready tasks remain.",
+        ...(proposed ? [`${proposed} proposed task(s) must be made pending before claiming.`] : []),
+        ...(deferred ? [`${deferred} deferred task(s). Use agentctl task resume ID to return a story to the queue.`] : []),
+      ].join(" "),
       blocked: [],
     };
   }
@@ -133,7 +137,7 @@ export function selectTaskById(fs: FileSystem, root: string, id: string): TaskSe
   return { ok: true, task };
 }
 
-function changeStatus(fs: FileSystem, record: RecordEntry, status: "in-progress" | "implemented"): void {
+function changeStatus(fs: FileSystem, record: RecordEntry, status: "in-progress" | "implemented" | "deferred" | "pending"): void {
   const raw = fs.readFileSync(record.file, "utf8");
   const parsed = readFrontmatter(raw);
   if (!parsed) throw new Error(`Missing frontmatter for ${record.id}.`);
@@ -186,4 +190,27 @@ export function completeTask(fs: FileSystem, root: string, id?: string): RecordE
     changeStatus(fs, task, "implemented");
     return { ...task, status: "implemented", metadata: { ...task.metadata, status: "implemented" } };
   });
+}
+
+/** Explicit planning transitions never claim work or change its dependencies. */
+function transitionDeferredTask(fs: FileSystem, root: string, id: string, status: "deferred" | "pending"): RecordEntry {
+  return withRecordLock(fs, root, () => {
+    if (!/^STORY-\d{4,}$/.test(id)) throw new Error(`Expected a stable task ID such as STORY-0001, got '${id}'.`);
+    const matches = listRecords(fs, root, "story").filter((task) => task.id === id);
+    if (matches.length > 1) throw new Error(`Multiple task records have ID ${id}. Resolve the duplicate before changing status.`);
+    const task = matches[0];
+    if (!task) throw new Error(`No task with ID ${id} exists.`);
+    const allowed = status === "deferred" ? deferrable.has(task.status) : task.status === "deferred";
+    if (!allowed) throw new Error(`Cannot ${status === "deferred" ? "defer" : "resume"} ${id} from status '${task.status}'.`);
+    changeStatus(fs, task, status);
+    return { ...task, status, metadata: { ...task.metadata, status } };
+  });
+}
+
+export function deferTask(fs: FileSystem, root: string, id: string): RecordEntry {
+  return transitionDeferredTask(fs, root, id, "deferred");
+}
+
+export function resumeTask(fs: FileSystem, root: string, id: string): RecordEntry {
+  return transitionDeferredTask(fs, root, id, "pending");
 }
