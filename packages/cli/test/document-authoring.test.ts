@@ -140,9 +140,14 @@ describe("document linting", () => {
     const prd = addRecord(fs, "/repo", { type: "prd", title: "Service", related: ["FLOW-001"] });
     const story = addRecord(fs, "/repo", { type: "story", title: "First", parent: prd.id });
     expect(call(["task", "claim", story.id]).code).toBe(0);
-    const context = call(["task", "getcontext", story.id, "--json"]);
+    const context = call(["task", "getcontext", story.id, "--json", "--structured"]);
     expect(context.code).toBe(0);
     expect(JSON.parse(context.output).references).toContain("workflows/feature.md");
+    const prompt = call(["task", "getcontext", story.id, "--json"]);
+    expect(prompt.code).toBe(0);
+    expect(JSON.parse(prompt.output)).toEqual({
+      id: story.id, prompt: expect.stringContaining("- workflows/feature.md"),
+    });
     expect(call(["docs", "lint"]).code).toBe(0);
   });
 
