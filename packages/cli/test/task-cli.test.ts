@@ -281,3 +281,41 @@ describe("explicit task blockers", () => {
     expect(fs.readFileSync(story.file, "utf8")).toBe(before);
   });
 });
+
+describe("numeric story IDs", () => {
+  it("normalizes story-specific commands and note targets without changing canonical outputs", () => {
+    const { fs, initialize } = fixture();
+    initialize();
+    const prd = addRecord(fs, "/repo", { type: "prd", title: "Product" });
+    const story = addRecord(fs, "/repo", { type: "story", title: "Story", parent: prd.id });
+    const output: string[] = [];
+    const errors: string[] = [];
+    const run = (...argv: string[]) => runCli(argv, {
+      fs, cwd: "/repo", output: (value) => output.push(value), error: (value) => errors.push(value),
+    });
+    const json = () => JSON.parse(output.at(-1)!);
+    expect(run("task", "block", "1", "--reason", "Approval", "--json")).toBe(0);
+    expect(json().id).toBe(story.id);
+    expect(run("task", "unblock", "0001", "--json")).toBe(0);
+    expect(json().id).toBe(story.id);
+    expect(run("task", "defer", "1", "--json")).toBe(0);
+    expect(json()).toEqual({ id: story.id, status: "deferred" });
+    expect(run("task", "resume", "1", "--json")).toBe(0);
+    expect(json()).toEqual({ id: story.id, status: "pending" });
+    expect(run("task", "1", "notes", "add", "Numeric note", "--json")).toBe(0);
+    expect(run("task", "01", "notes", "list", "--json")).toBe(0);
+    expect(json()).toMatchObject({ taskId: story.id, notes: [{ id: "N001", text: "Numeric note" }] });
+    expect(run("task", "1", "notes", "remove", "N001")).toBe(0);
+    expect(run("task", "claim", "9999", "--json")).toBe(2);
+    expect(json().code).toBe("UNKNOWN_TASK");
+    expect(run("task", "claim", "1.5", "--json")).toBe(2);
+    expect(json().code).toBe("INVALID_TASK_ID");
+    expect(run("task", "claim", "1", "--json")).toBe(0);
+    expect(json().task.id).toBe(story.id);
+    expect(run("task", "getcontext", "1", "--json")).toBe(0);
+    expect(json().task.id).toBe(story.id);
+    expect(run("task", "complete", "1", "--json")).toBe(0);
+    expect(json()).toEqual({ id: story.id, status: "implemented" });
+    expect(errors).toEqual([]);
+  });
+});

@@ -2,11 +2,21 @@ import { resolve } from "node:path";
 import { flag, idList, requireArg, type SectionArgument } from "./cli-arguments.js";
 import type { CommandDefinition } from "./cli-command.js";
 import type { FileSystem } from "./fs.js";
-import { addRecord, storyInitialStatuses, type StoryInitialStatus } from "./records.js";
+import { addRecord, storyInitialStatuses, type RecordEntry, type StoryInitialStatus } from "./records.js";
+import { expandStoryId } from "./story-id.js";
 import { knowledgeAddTypes, recordTypes, type RecordType } from "./record-types.js";
 
 const sectionOptions = "\n       [--section NAME=TEXT] [--section-file NAME=PATH|-] [--json]";
 const knowledgeTypesOption = `--type ${knowledgeAddTypes.join("|")}`;
+
+function creationReceipt({ id, status, file }: RecordEntry): Pick<RecordEntry, "id" | "status" | "file"> {
+  return { id, status, file };
+}
+
+function storyIdList(flags: Parameters<typeof idList>[0], name: string): string[] | undefined {
+  const ids = idList(flags, name);
+  return ids === undefined ? undefined : [...new Set(ids.map((id) => expandStoryId(id)))];
+}
 
 function recordCreationDetails(kind: "work" | "knowledge" | "capture", type?: string): string {
   const selected = knowledgeAddTypes.find((candidate) => candidate === type);
@@ -30,6 +40,7 @@ function recordCreationDetails(kind: "work" | "knowledge" | "capture", type?: st
   ];
   return [
     "Supply metadata with the flags above. agentctl generates the record ID, frontmatter, and section headings.",
+    "--json returns only id, status and file. Use show to retrieve the full record.",
     ...(kind === "knowledge" ? [
       "Use --related with existing record IDs. Add --type adr to this help command to show only ADR section names.",
     ] : []),
@@ -39,7 +50,7 @@ function recordCreationDetails(kind: "work" | "knowledge" | "capture", type?: st
     "Repeat these options for different sections. Omitted sections start empty.",
     "Use Markdown lists, quotes, code fences, links, and headings of level three or deeper inside sections.",
     "Resolve links from the generated record's directory. See the returned path or use show ID --body to read it.",
-    ...(kind === "work" ? ["New stories default to pending. Use --status deferred to record work for later, or --status proposed to await approval.", "Use agentctl task notes add for the managed Notes section."] : []),
+    ...(kind === "work" ? ["--depends-on and --blocked-by accept numeric story IDs.", "New stories default to pending. Use --status deferred to record work for later, or --status proposed to await approval.", "Use agentctl task notes add for the managed Notes section."] : []),
     "",
     "Available sections by type and output directory",
     ...types.map((name) => `  ${name} (${recordTypes[name].directory}/)  ${Object.keys(recordTypes[name].sections).join(", ")}`),
@@ -97,10 +108,10 @@ export const workAddCommand: CommandDefinition = {
     const record = addRecord(fs, root, {
       type: "story", status: status as StoryInitialStatus | undefined, title: requireArg(flag(flags, "title"), usage),
       parent: flag(flags, "parent"),
-      dependsOn: idList(flags, "depends-on"), blockedBy: idList(flags, "blocked-by"),
+      dependsOn: storyIdList(flags, "depends-on"), blockedBy: storyIdList(flags, "blocked-by"),
       sections: readSections("story", sections, fs, cwd, stdin),
     });
-    emit(json ? record : `Created ${record.id}: ${record.file}`);
+    emit(json ? creationReceipt(record) : `Created ${record.id}: ${record.file}`);
     return 0;
   },
 };
@@ -120,7 +131,7 @@ export const knowledgeAddCommand: CommandDefinition = {
       type, title, related: idList(flags, "related"),
       sections: readSections(type, sections, fs, cwd, stdin),
     });
-    emit(json ? record : `Created ${record.id}: ${record.file}`);
+    emit(json ? creationReceipt(record) : `Created ${record.id}: ${record.file}`);
     return 0;
   },
 };
@@ -137,7 +148,7 @@ export const knowledgeCaptureCommand: CommandDefinition = {
       type: "note", title: requireArg(args[0], usage), source: flag(flags, "source"),
       sections: readSections("note", sections, fs, cwd, stdin),
     });
-    emit(json ? record : `Captured ${record.id}: ${record.file}`);
+    emit(json ? creationReceipt(record) : `Captured ${record.id}: ${record.file}`);
     return 0;
   },
 };

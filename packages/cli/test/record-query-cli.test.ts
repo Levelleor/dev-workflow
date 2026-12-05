@@ -120,9 +120,10 @@ describe("record lookup commands", () => {
     const before = new Date().toISOString().slice(0, 10);
     const result = json("knowledge", "add", "--type", "adr", "--title", "New decision");
     const after = new Date().toISOString().slice(0, 10);
-    expect([before, after]).toContain(result.metadata.created_at);
+    const createdAt = json("knowledge", "show", result.id).metadata.created_at;
+    expect([before, after]).toContain(createdAt);
     expect(json("knowledge", "list", "--created-since", before, "--fields", "id,created_at"))
-      .toEqual([{ id: result.id, created_at: result.metadata.created_at }]);
+      .toEqual([{ id: result.id, created_at: createdAt }]);
   });
 
   it("creates and discovers research and brainstorming in existing projects", () => {
@@ -134,19 +135,19 @@ describe("record lookup commands", () => {
     }
 
     const research = json("knowledge", "add", "--type", "research", "--title", "Storage options");
-    expect(research).toMatchObject({
+    expect(research).toEqual({
       id: "RESEARCH-0001", status: "draft", file: "/repo/docs/knowledge/research/RESEARCH-0001-storage-options.md",
     });
-    expect(research.body).toContain("## Sources");
-    expect(research.body).toContain("## Findings");
+    expect(json("knowledge", "show", research.id, "--body")).toContain("## Sources");
+    expect(json("knowledge", "show", research.id, "--body")).toContain("## Findings");
     fs.writeFileSync(research.file, fs.readFileSync(research.file, "utf8") + "\nSQLite supports atomic commits.\n");
 
     const brainstorm = json("knowledge", "add", "--type", "brainstorm", "--title", "Explore storage designs", "--related", research.id);
-    expect(brainstorm).toMatchObject({
+    expect(brainstorm).toEqual({
       id: "BRAINSTORM-0001", status: "draft", file: "/repo/docs/knowledge/brainstorming/BRAINSTORM-0001-explore-storage-designs.md",
-      metadata: { related: [research.id] },
     });
-    expect(brainstorm.body).toContain("## Ideas set aside and why");
+    expect(json("knowledge", "show", brainstorm.id).metadata.related).toEqual([research.id]);
+    expect(json("knowledge", "show", brainstorm.id, "--body")).toContain("## Ideas set aside and why");
     expect(fs.readFileSync("/repo/docs/knowledge/research/README.md", "utf8")).toContain("[RESEARCH-0001: Storage options]");
     expect(fs.readFileSync("/repo/docs/knowledge/brainstorming/README.md", "utf8")).toContain("[BRAINSTORM-0001: Explore storage designs]");
 
@@ -161,7 +162,7 @@ describe("record lookup commands", () => {
 
     const adr = json("knowledge", "add", "--type", "adr", "--title", "Choose SQLite",
       "--related", `${research.id}, ${brainstorm.id}`);
-    expect(adr.metadata.related).toEqual([research.id, brainstorm.id]);
+    expect(json("knowledge", "show", adr.id).metadata.related).toEqual([research.id, brainstorm.id]);
     expect(json("knowledge", "list", "--type", "adr", "--related-to", brainstorm.id, "--fields", "id"))
       .toEqual([{ id: adr.id }]);
   });
@@ -292,6 +293,31 @@ describe("record lookup commands", () => {
         code: 1, output: "", error: expect.stringContaining("Multiple stories use the ID STORY-0001"),
       });
     }
+  });
+
+  it("supports numeric story lookups and dependency anchors without changing mixed-type lookups", () => {
+    const { record, json, call } = repository();
+    record("prd", "PRD-0001", "Product");
+    record("story", "STORY-0001", "First", "", { parent: "PRD-0001" });
+    record("story", "STORY-0002", "Second", "", { parent: "PRD-0001", depends_on: ["STORY-0001"] });
+    expect(json("work", "show", "0001")).toEqual(json("work", "show", "STORY-0001"));
+    expect(json("work", "list", "--depends-on", "1", "--fields", "id")).toEqual([{ id: "STORY-0002" }]);
+    expect(json("work", "list", "--dependencies-of", "2", "--fields", "id")).toEqual([{ id: "STORY-0001" }]);
+    expect(call("knowledge", "show", "1", "--json").code).toBe(1);
+    expect(call("work", "show", "PRD-0001", "--json").code).toBe(1);
+  });
+
+  it("returns minimal creation receipts and keeps the full saved records readable", () => {
+    const { json } = repository();
+    const prd = json("knowledge", "add", "--type", "prd", "--title", "Product", "--section", "problem=Long description");
+    expect(prd).toEqual({ id: "PRD-0001", status: "proposed", file: "/repo/docs/product/PRD-0001-product.md" });
+    const story = json("work", "add", "--title", "Feature", "--parent", prd.id, "--section", "outcome=Long outcome");
+    expect(story).toEqual({ id: "STORY-0001", status: "pending", file: "/repo/docs/work/items/STORY-0001-feature.md" });
+    const note = json("knowledge", "capture", "Discovery", "--source", story.id, "--section", "discovery=Long discovery");
+    expect(note).toEqual({ id: "NOTE-0001", status: "inbox", file: "/repo/docs/knowledge/inbox/NOTE-0001-discovery.md" });
+    expect(json("knowledge", "show", prd.id, "--body")).toContain("Long description");
+    expect(json("work", "show", "1", "--body")).toContain("Long outcome");
+    expect(json("knowledge", "show", note.id, "--body")).toContain("Long discovery");
   });
 
   it("reads a body directly while preserving the existing show and list formats", () => {
