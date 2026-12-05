@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { renderTaskPrompt } from "../src/context.js";
 import { fixture } from "./fixtures.js";
 import { addRecord, findRecord } from "../src/records.js";
 import { claimTask, getActiveTaskContext } from "../src/task.js";
@@ -22,8 +23,8 @@ describe("task notes", () => {
     expect([first.id, second.id]).toEqual(["N001", "N002"]);
     expect(listTaskNotes(fs, "/repo").notes).toEqual([first, second]);
     const context = getActiveTaskContext(fs, "/repo");
-    expect(context.prompt).toContain("Investigate timeout");
-    expect(context.prompt).toContain("N002");
+    expect(renderTaskPrompt(context)).toContain("Investigate timeout");
+    expect(renderTaskPrompt(context)).toContain("N002");
     expect(removeTaskNote(fs, "/repo", "N001")).toEqual(first);
     expect(listTaskNotes(fs, "/repo").notes).toEqual([second]);
     expect(findRecord(fs, "/repo", task.id).status).toBe("in-progress");
