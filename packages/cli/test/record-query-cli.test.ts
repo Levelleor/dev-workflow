@@ -223,13 +223,75 @@ describe("record lookup commands", () => {
     });
     const blockers = json("work", "blockers", "STORY-0002");
     expect(blockers).toEqual({
-      id: "STORY-0002", reasons: ["Explicitly blocked (no reason provided)", "Waiting for STORY-0001 [pending]", "Missing dependency: STORY-9999"],
+      "STORY-0002": ["Explicitly blocked (no reason provided)", "Waiting for STORY-0001 [pending]", "Missing dependency: STORY-9999"],
     });
     const claim = call("task", "claim", "STORY-0002", "--json");
     expect(claim.code).toBe(2);
-    expect(JSON.parse(claim.output).blocked).toEqual([blockers]);
+    expect(JSON.parse(claim.output).blocked).toEqual([{ id: "STORY-0002", reasons: blockers["STORY-0002"] }]);
     expect(json("work", "show", "STORY-0002").status).toBe("pending");
     expect(call("work", "blockers", "STORY-0001").output).toBe("No blockers for STORY-0001.");
+  });
+
+  it("batches canonical and numeric IDs, deduplicates them, and includes unblocked stories", () => {
+    const { fs, record, call, json } = repository();
+    record("prd", "PRD-0001", "Product");
+    record("story", "STORY-0054", "Blocked", "", { parent: "PRD-0001", blocked: true, blocked_reason: "Awaiting approval" });
+    record("story", "STORY-0055", "Clear", "", { parent: "PRD-0001" });
+    record("story", "STORY-10000", "Large ID", "", { parent: "PRD-0001", status: "deferred" });
+    const before = fs.readFileSync("/repo/docs/work/items/STORY-0054.md", "utf8");
+    const expected = { "STORY-0054": ["Awaiting approval"], "STORY-0055": [], "STORY-10000": [] };
+    expect(json("work", "blockers", "54", "STORY-0055", "0054", "10000")).toEqual(expected);
+    expect(json("work", "blockers", "54")).toEqual({ "STORY-0054": ["Awaiting approval"] });
+    expect(json("work", "blockers", "55")).toEqual({ "STORY-0055": [] });
+    expect(call("work", "blockers", "54", "55").output).toBe("STORY-0054: Awaiting approval\nNo blockers for STORY-0055.");
+    expect(fs.readFileSync("/repo/docs/work/items/STORY-0054.md", "utf8")).toBe(before);
+    expect(json("work", "show", "STORY-0054").status).toBe("pending");
+  });
+
+  it("discovers only blocked pending/ready stories, even with active work", () => {
+    const { record, json } = repository();
+    record("prd", "PRD-0001", "Product");
+    record("story", "STORY-0001", "Clear", "", { parent: "PRD-0001" });
+    record("story", "STORY-0002", "Pending dependency", "", { parent: "PRD-0001", depends_on: ["STORY-0001"] });
+    record("story", "STORY-0003", "Ready but blocked", "", { parent: "PRD-0001", status: "ready", blocked: true, blocked_reason: "External approval" });
+    for (const [index, status] of ["proposed", "deferred", "implemented", "in-progress", "accepted", "completed"].entries()) {
+      record("story", `STORY-000${index + 4}`, status, "", { parent: "PRD-0001", status, blocked: true, blocked_reason: status });
+    }
+    expect(json("work", "blockers")).toEqual({
+      "STORY-0002": ["Waiting for STORY-0001 [pending]"],
+      "STORY-0003": ["External approval"],
+    });
+    expect(json("work", "blockers", "5")).toEqual({ "STORY-0005": ["deferred"] });
+  });
+
+  it("returns an empty map for an empty or unblocked queue", () => {
+    const { record, call, json } = repository();
+    expect(json("work", "blockers")).toEqual({});
+    record("prd", "PRD-0001", "Product");
+    record("story", "STORY-0001", "Clear", "", { parent: "PRD-0001" });
+    expect(json("work", "blockers")).toEqual({});
+    expect(call("work", "blockers").output).toBe("No blocked pending/ready stories.");
+  });
+
+  it("rejects unknown, malformed, and ambiguous IDs without partial output", () => {
+    const { fs, record, call } = repository();
+    record("prd", "PRD-0001", "Product");
+    record("story", "STORY-0001", "Clear", "", { parent: "PRD-0001" });
+    expect(call("work", "blockers", "1", "9999", "--json")).toMatchObject({
+      code: 1, output: "", error: expect.stringContaining("Unknown story: STORY-9999"),
+    });
+    for (const id of ["", "1.5", "PRD-0001", "STORY-1", "1,2", "next"]) {
+      expect(call("work", "blockers", id, "--json")).toMatchObject({
+        code: 1, output: "", error: expect.stringContaining("Invalid story ID"),
+      });
+    }
+    const path = "/repo/docs/work/items/STORY-0001.md";
+    fs.writeFileSync("/repo/docs/work/items/STORY-0001-copy.md", fs.readFileSync(path, "utf8"));
+    for (const ids of [[], ["1"]]) {
+      expect(call("work", "blockers", ...ids, "--json")).toMatchObject({
+        code: 1, output: "", error: expect.stringContaining("Multiple stories use the ID STORY-0001"),
+      });
+    }
   });
 
   it("reads a body directly while preserving the existing show and list formats", () => {

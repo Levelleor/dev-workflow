@@ -75,7 +75,8 @@ agentctl knowledge list --type note --source STORY-0001
 agentctl work search "verification gate" --parent PRD-0001
 agentctl work list --depends-on STORY-0001
 agentctl work list --dependencies-of STORY-0001 --transitive --fields id,title,body
-agentctl work blockers STORY-0001
+agentctl work blockers 1 2 STORY-0003 --json
+agentctl work blockers --json
 ```
 
 Search matches all words case-insensitively across a record's ID, title, and body. It ranks title matches higher and returns a short matching excerpt when available. Search defaults to 10 results. Use `--limit N` to change the search limit or cap a list. Search and limited lists return `{ results, total, hasMore }` in JSON. Lists without a limit return arrays.
@@ -84,7 +85,18 @@ Filters combine with AND. Use `--related-to ID` and `--supersedes ID` to match I
 
 Date filters use `created_at` and `accepted_at` in `YYYY-MM-DD` format. The `--created-since` and `--accepted-since` bounds include the specified day. The `--created-before` and `--accepted-before` bounds exclude it. New records get a UTC creation date. Add `accepted_at` when recording acceptance. Undated records are skipped when filtering on that date.
 
-Dependency lookup uses the story IDs in `depends_on` and `blocked_by`. It follows direct links by default. Add `--transitive` for indirect links. Other filters apply to the returned stories. `work blockers` reports unresolved dependencies and other blockers using the task claimer's rules.
+Dependency lookup uses the story IDs in `depends_on` and `blocked_by`. It follows direct links by default. Add `--transitive` for indirect links. Other filters apply to the returned stories. `work blockers` reports unresolved dependencies and other per-story blockers using the task claimer's rules. Supply one or more canonical or numeric story IDs (for example, `54` means `STORY-0054`); repeated IDs are deduplicated. Without IDs, only blocked pending/ready stories are returned. Explicit IDs always include a result, even when there are no blockers. An empty list of reasons does not imply a story is claimable: status and active-task ownership are checked separately by `task claim`.
+
+**JSON contract change:** `work blockers --json` now always returns an object keyed by canonical story ID, even for a single ID. For example:
+
+```json
+{
+  "STORY-0001": ["Awaiting approval"],
+  "STORY-0002": []
+}
+```
+
+An empty automatic scan returns `{}`. Unknown, malformed or ambiguous IDs fail with exit code 1 and no partial result. The JSON indentation and other commands' response schemas are unchanged, including `task claim` diagnostics.
 
 Use `--fields` to select comma-separated fields for results. `show ID --body` returns the Markdown with no frontmatter. With `--json`, the body is returned as a JSON string. See `agentctl knowledge --help` or `agentctl work --help` for the available filters and fields.
 

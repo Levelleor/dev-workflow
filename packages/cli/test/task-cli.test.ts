@@ -197,7 +197,7 @@ describe("explicit task blockers", () => {
     expect(blocked.metadata).toMatchObject({ blocked: true, blocked_reason: reason, status: "pending", depends_on: [prerequisite.id] });
     expect(blocked.body).toBe(story.body);
     expect(run("work", "blockers", story.id, "--json")).toBe(0);
-    expect(json()).toEqual({ id: story.id, reasons: [reason, `Waiting for ${prerequisite.id} [pending]`] });
+    expect(json()).toEqual({ [story.id]: [reason, `Waiting for ${prerequisite.id} [pending]`] });
     expect(run("task", "claim", story.id, "--json")).toBe(2);
     expect(json().blocked[0].reasons[0]).toBe(reason);
     expect(run("task", "block", story.id, "--reason", "  New reason  ")).toBe(0);
