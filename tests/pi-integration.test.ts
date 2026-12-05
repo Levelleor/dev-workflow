@@ -178,6 +178,27 @@ test("real Ultracode workflow claims through CLI and implements directly without
   });
 });
 
+test("compact verification evidence reaches review and publication without extra gate runs", async () => {
+  await project(async (cwd) => {
+    fs.writeFileSync(path.join(cwd, ".agentctl/checks.yaml"), [
+      "checks:", "  evidence:", "    timeoutSeconds: 10",
+      "    command: " + JSON.stringify("node -e \"require('fs').appendFileSync('gate-runs.txt','x'); console.log('SUCCESS_' + 'LOG')\""),
+      "",
+    ].join("\n"));
+    const { result, calls } = await execute(cwd);
+    assert.equal(result.status, "implemented");
+    const review = calls.find((call) => call.label === "independent review")!.prompt;
+    const publish = calls.find((call) => call.label === "publish accepted PR")!.prompt;
+    assert.ok(review.includes("Gate definitions read before verification:"));
+    assert.ok(review.includes('appendFileSync'));
+    for (const prompt of [review, publish]) {
+      assert.ok(prompt.includes(JSON.stringify({ name: "evidence", passed: true })));
+      assert.ok(!prompt.includes("SUCCESS_LOG"));
+    }
+    assert.equal(fs.readFileSync(path.join(cwd, "gate-runs.txt"), "utf8"), "xx");
+  });
+});
+
 test("Pi workflow uses exactly one cheap retry then the stronger model", async () => {
   await project(async (cwd) => {
     fs.writeFileSync(path.join(cwd, ".agentctl/checks.yaml"), [

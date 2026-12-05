@@ -1,27 +1,29 @@
 import { flag } from "./cli-arguments.js";
 import type { CommandDefinition } from "./cli-command.js";
 import { addGate, listGates, verify } from "./verify.js";
+import { formatVerification, renderVerification, verificationVerbose } from "./verification-output.js";
 
 export const verifyCommand: CommandDefinition = {
   name: "verify",
   summary: "Run, list, or register verification gates.",
-  syntax: "[GATE | --profile NAME] [--json]",
+  syntax: "[GATE | --profile NAME] [--verbose] [--json]",
   details: [
     "Omit GATE to run all registered gates in name order.",
     "Use --profile NAME to run a configured profile. Missing and empty profiles fail.",
     "Exit status is 0 when all selected checks pass and 1 on failure.",
+    "Passing gates report name and status only; use --verbose for full receipts.",
   ].join("\n"),
   run({ args, flags, fs, root, runner, json, emit, output, usage }) {
     const [gate] = args;
+    const unknown = Object.keys(flags).find((name) => !["json", "verbose", "profile"].includes(name));
+    if (unknown) throw new Error(`Unknown option: --${unknown}`);
+    const verbose = verificationVerbose(flags);
     const profile = flag(flags, "profile");
+    if (Object.hasOwn(flags, "profile") && !profile?.trim()) throw new Error("--profile requires a name.");
     if (args.length > 1 || (gate && profile)) throw new Error(`Usage: ${usage}`);
     const result = verify(fs, root, profile ?? gate ?? "all", runner, profile ? "profile" : "gate");
-    if (json) emit(result);
-    else for (const check of result.checks) {
-      output(`[${check.passed ? "PASS" : "FAIL"}] ${check.name} (${check.durationMs}ms)`);
-      if (check.stdout) output(check.stdout);
-      if (check.stderr) output(check.stderr);
-    }
+    if (json) emit(formatVerification(result, verbose));
+    else renderVerification(result, output, verbose);
     return result.passed ? 0 : 1;
   },
   children: [
@@ -29,7 +31,8 @@ export const verifyCommand: CommandDefinition = {
       name: "list",
       summary: "List registered gates, commands, and timeouts.",
       syntax: "[--json]",
-      run({ args, fs, root, json, emit, usage }) {
+      run({ args, flags, fs, root, json, emit, usage }) {
+        if (Object.hasOwn(flags, "verbose")) throw new Error("--verbose is only supported when running verification.");
         if (args.length) throw new Error(`Usage: ${usage}`);
         const gates = listGates(fs, root);
         emit(json ? gates : gates.map((gate) =>
@@ -49,6 +52,7 @@ export const verifyCommand: CommandDefinition = {
       ].join("\n"),
       forwardsArguments: true,
       run({ args, forwardedArgs, flags, fs, root, json, emit, usage }) {
+        if (Object.hasOwn(flags, "verbose")) throw new Error("--verbose is only supported when running verification.");
         if (args.length !== 1 || !forwardedArgs.length) throw new Error(`Usage: ${usage}`);
         const rawTimeout = flag(flags, "timeout");
         if (Object.hasOwn(flags, "timeout") && rawTimeout === undefined) {
