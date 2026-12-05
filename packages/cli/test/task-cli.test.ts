@@ -171,3 +171,113 @@ describe("deferred stories", () => {
     expect(run(["task", "resume", id])).toBe(0);
   });
 });
+
+describe("explicit task blockers", () => {
+  function setupBlockers() {
+    const { fs, initialize } = fixture();
+    initialize();
+    const prd = addRecord(fs, "/repo", { type: "prd", title: "Product" });
+    const prerequisite = addRecord(fs, "/repo", { type: "story", title: "Dependency", parent: prd.id });
+    const story = addRecord(fs, "/repo", { type: "story", title: "Blocked story", parent: prd.id, dependsOn: [prerequisite.id] });
+    const output: string[] = [];
+    const errors: string[] = [];
+    const run = (...argv: string[]) => runCli(argv, {
+      fs, cwd: "/repo", output: (value) => output.push(value), error: (value) => errors.push(value),
+    });
+    const json = () => JSON.parse(output.at(-1)!);
+    return { fs, story, prerequisite, run, json, output, errors };
+  }
+
+  it("persists and updates reasons, reports dependencies, and clears only the explicit blocker", () => {
+    const { fs, story, prerequisite, run, json, output } = setupBlockers();
+    const reason = "Awaiting: \"schema\" # approval";
+    expect(run("task", "block", story.id, "--reason", reason, "--json")).toBe(0);
+    expect(json()).toEqual({ id: story.id, blocked: true, blocked_reason: reason });
+    const blocked = findRecord(fs, "/repo", story.id);
+    expect(blocked.metadata).toMatchObject({ blocked: true, blocked_reason: reason, status: "pending", depends_on: [prerequisite.id] });
+    expect(blocked.body).toBe(story.body);
+    expect(run("work", "blockers", story.id, "--json")).toBe(0);
+    expect(json()).toEqual({ id: story.id, reasons: [reason, `Waiting for ${prerequisite.id} [pending]`] });
+    expect(run("task", "claim", story.id, "--json")).toBe(2);
+    expect(json().blocked[0].reasons[0]).toBe(reason);
+    expect(run("task", "block", story.id, "--reason", "  New reason  ")).toBe(0);
+    expect(output.at(-1)).toContain("New reason");
+    expect(run("work", "blockers", story.id)).toBe(0);
+    expect(output.at(-1)).toContain("New reason");
+    expect(run("docs", "lint", "--json")).toBe(0);
+    expect(run("task", "unblock", story.id, "--json")).toBe(0);
+    expect(json()).toEqual({ id: story.id, blocked: false });
+    const unblocked = findRecord(fs, "/repo", story.id);
+    expect(unblocked.metadata).not.toHaveProperty("blocked");
+    expect(unblocked.metadata).not.toHaveProperty("blocked_reason");
+    expect(unblocked.metadata.depends_on).toEqual([prerequisite.id]);
+    expect(unblocked.body).toBe(story.body);
+    expect(run("task", "claim", story.id, "--json")).toBe(2);
+    expect(json().blocked[0].reasons).toEqual([`Waiting for ${prerequisite.id} [pending]`]);
+    expect(run("task", "unblock", story.id)).toBe(0);
+    expect(run("task", "claim", prerequisite.id)).toBe(0);
+    expect(run("task", "complete", prerequisite.id)).toBe(0);
+    expect(run("task", "claim", story.id)).toBe(0);
+  });
+
+  it("rejects missing and whitespace-only reasons without modifying the story", () => {
+    const { fs, story, run, errors } = setupBlockers();
+    const before = fs.readFileSync(story.file, "utf8");
+    for (const args of [[], ["--reason"], ["--reason", ""], ["--reason", "   "]]) {
+      expect(run("task", "block", story.id, ...args)).toBe(1);
+      expect(errors.at(-1)).toContain("--reason");
+    }
+    expect(run("task", "block", "STORY-9999", "--reason", "External")).toBe(1);
+    expect(run("task", "unblock", "STORY-9999")).toBe(1);
+    expect(fs.readFileSync(story.file, "utf8")).toBe(before);
+  });
+
+  it("fails closed for legacy blockers and lints missing or invalid reasons", () => {
+    const { fs, story, prerequisite, run, json, output } = setupBlockers();
+    expect(run("task", "claim", prerequisite.id)).toBe(0);
+    expect(run("task", "complete", prerequisite.id)).toBe(0);
+    const raw = fs.readFileSync(story.file, "utf8");
+    for (const extra of ["", "blocked_reason: 123\n", 'blocked_reason: "   "\n']) {
+      fs.writeFileSync(story.file, raw.replace("status: pending\n", "status: pending\nblocked: true\n" + extra));
+      expect(run("docs", "lint")).toBe(1);
+      expect(output.at(-1)).toContain("blocked_reason");
+      expect(run("task", "claim", "next", "--json")).toBe(2);
+      expect(json().blocked).toEqual([{ id: story.id, reasons: ["Explicitly blocked (no reason provided)"] }]);
+    }
+    expect(run("task", "block", story.id, "--reason", "External approval")).toBe(0);
+    expect(run("task", "claim", "next", "--json")).toBe(2);
+    expect(json().blocked).toEqual([{ id: story.id, reasons: ["External approval"] }]);
+    expect(run("docs", "lint")).toBe(0);
+    expect(run("task", "unblock", story.id)).toBe(0);
+    expect(run("task", "claim", "next")).toBe(0);
+    expect(run("task", "block", story.id, "--reason", "Too late")).toBe(1);
+    expect(run("task", "complete", story.id)).toBe(0);
+    expect(run("task", "block", story.id, "--reason", "Too late")).toBe(1);
+  });
+
+  it("preserves explicit reasons when deferring and resuming a blocked story", () => {
+    const { fs, story, prerequisite, run, json } = setupBlockers();
+    expect(run("task", "claim", prerequisite.id)).toBe(0);
+    expect(run("task", "complete", prerequisite.id)).toBe(0);
+    expect(run("task", "block", story.id, "--reason", "External approval")).toBe(0);
+    expect(run("task", "defer", story.id)).toBe(0);
+    expect(findRecord(fs, "/repo", story.id).metadata).toMatchObject({
+      status: "deferred", blocked: true, blocked_reason: "External approval",
+    });
+    expect(run("task", "resume", story.id)).toBe(0);
+    expect(run("task", "claim", "next", "--json")).toBe(2);
+    expect(json().blocked).toEqual([{ id: story.id, reasons: ["External approval"] }]);
+    expect(run("task", "unblock", story.id)).toBe(0);
+    expect(run("task", "claim", "next")).toBe(0);
+  });
+
+  it("uses the shared record lock for blocker edits", () => {
+    const { fs, story, run, errors } = setupBlockers();
+    const before = fs.readFileSync(story.file, "utf8");
+    fs.mkdirSync("/repo/.agentctl/runtime/task.lock", { recursive: true });
+    expect(run("task", "block", story.id, "--reason", "External")).toBe(1);
+    expect(errors.at(-1)).toContain("locked by another process");
+    expect(run("task", "unblock", story.id)).toBe(1);
+    expect(fs.readFileSync(story.file, "utf8")).toBe(before);
+  });
+});

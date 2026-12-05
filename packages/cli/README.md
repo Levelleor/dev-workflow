@@ -138,7 +138,7 @@ agentctl task complete STORY-0001        # mark that task implemented, not accep
 
 Task IDs are canonical identifiers such as `STORY-0001`, not file names. All task commands use the same positional ID format; `getcontext` and `complete` may omit the ID when exactly one task is active. `claim next` selects by priority, while `claim STORY-0001` deliberately chooses that specific task and still enforces dependencies, status and single-task ownership.
 
-New stories start `pending`. Optional frontmatter includes `priority: 1` (highest) to `5` (lowest), `depends_on: [STORY-0001]`, and `blocked: true`. Claimed tasks become `in-progress`; `complete` changes the status to `implemented`. Proposed and deferred stories are not claimable. Dependencies count as resolved when implemented/completed/accepted.
+New stories start `pending`. Optional frontmatter includes `priority: 1` (highest) to `5` (lowest), `depends_on: [STORY-0001]`, and `blocked: true` with a non-empty `blocked_reason` string. Claimed tasks become `in-progress`; `complete` changes the status to `implemented`. Proposed and deferred stories are not claimable. Dependencies count as resolved when implemented/completed/accepted.
 
 To record a story for future consideration or postpone existing work:
 
@@ -154,6 +154,16 @@ Creation accepts `pending` (default), `ready`, `proposed`, or `deferred`. Defer 
 `.agentctl/project.yaml` defines `context.include` for common project documents and `context.reference` for optional paths. The complete prompt embeds the story, parent PRD, relevant accepted decisions and active task plan where present. Missing essential context makes `getcontext` fail, but the claim remains in-progress; correct the missing document and retry with the same ID. `agentctl config show --json` returns the configured models, optional thinking levels and retry budgets together; task context and gate reads remain separate.
 
 The repository's task Markdown is Git tracked. The process-level `.agentctl/runtime/task.lock` is ignored by Git and protects concurrent claims **within one working tree**. It does not coordinate separate worktrees, machines, or stale locks after crashes. The first Ultracode integration must retain the single-writer constraint until shared coordination is implemented.
+
+Explicit blockers are separate from dependency blockers:
+
+```sh
+agentctl task block STORY-0001 --reason "Awaiting schema approval"
+agentctl work blockers STORY-0001 --json
+agentctl task unblock STORY-0001
+```
+
+Block accepts proposed, pending or ready stories and updates an existing explicit reason. Unblock removes both `blocked` and `blocked_reason`, without changing status or dependency IDs. Both support `--json`. Claim and blocker inspection report the configured reason alongside any unresolved dependencies. Legacy `blocked: true` without a reason remains unclaimable and reports "Explicitly blocked (no reason provided)"; document lint flags the missing reason until it is supplied or cleared.
 
 Use `agentctl task --help` for the task commands or `agentctl task claim --help` for claim options and examples.
 

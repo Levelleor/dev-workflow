@@ -223,7 +223,7 @@ describe("record lookup commands", () => {
     });
     const blockers = json("work", "blockers", "STORY-0002");
     expect(blockers).toEqual({
-      id: "STORY-0002", reasons: ["Explicitly blocked", "Waiting for STORY-0001 [pending]", "Missing dependency: STORY-9999"],
+      id: "STORY-0002", reasons: ["Explicitly blocked (no reason provided)", "Waiting for STORY-0001 [pending]", "Missing dependency: STORY-9999"],
     });
     const claim = call("task", "claim", "STORY-0002", "--json");
     expect(claim.code).toBe(2);

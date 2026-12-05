@@ -4,6 +4,9 @@ type: story
 status: pending
 parent: PRD-XXXX
 depends_on: []
+# Set blocked: true and a non-empty blocked_reason to prevent claiming.
+# blocked_reason: "Awaiting approval"
+blocked: false
 priority: 3
 related: []
 ---

@@ -1,7 +1,7 @@
-import type { Flags } from "./cli-arguments.js";
+import { flag, type Flags } from "./cli-arguments.js";
 import type { CommandDefinition } from "./cli-command.js";
 import { addTaskNote, listTaskNotes, removeTaskNote } from "./task-notes.js";
-import { claimTask, completeTask, deferTask, resumeTask, getActiveTaskContext } from "./task.js";
+import { blockTask, claimTask, completeTask, deferTask, getActiveTaskContext, resumeTask, unblockTask } from "./task.js";
 
 function requirePositionalId(flags: Flags): void {
   if (Object.hasOwn(flags, "id")) throw new Error("Use positional task IDs, e.g. 'agentctl task claim STORY-0001'.");
@@ -59,7 +59,7 @@ const notes: CommandDefinition = {
 
 export const taskCommand: CommandDefinition = {
   name: "task",
-  summary: "Claim work, get task context, mark implementation complete, defer or resume work, or manage notes.",
+  summary: "Claim work, get task context, manage blockers or notes, defer or resume work, and mark implementation complete.",
   details: [
     "Use positional task IDs in STORY-0001 format.",
     "Task lifecycle: pending or ready → in-progress → implemented. Verification and acceptance are separate.",
@@ -91,6 +91,35 @@ export const taskCommand: CommandDefinition = {
         if (args.length !== 1) throw new Error(`Usage: ${usage}`);
         const task = resumeTask(fs, root, args[0]);
         emit(json ? { id: task.id, status: task.status } : `${task.id} marked pending.`);
+        return 0;
+      },
+    },
+    {
+      name: "block",
+      summary: "Explicitly block a story from being claimed.",
+      syntax: "ID --reason TEXT [--json]",
+      details: "A non-empty reason is required. Blocks proposed, pending or ready stories without changing their status or dependencies. Repeating the command updates the reason.",
+      run({ args, flags, fs, root, json, emit, usage }) {
+        requirePositionalId(flags);
+        if (args.length !== 1) throw new Error(`Usage: ${usage}`);
+        const reason = flag(flags, "reason");
+        if (!reason?.trim()) throw new Error(`--reason must contain a non-empty blocker reason. Usage: ${usage}`);
+        const result = blockTask(fs, root, args[0], reason);
+        emit(json ? result : `Blocked ${result.id}: ${result.blocked_reason}`);
+        return 0;
+      },
+    },
+    {
+      name: "unblock",
+      summary: "Clear a story's explicit blocker.",
+      syntax: "ID [--json]",
+      details: "Removes blocked and blocked_reason metadata. Unresolved dependencies still prevent claiming.",
+      run({ args, flags, fs, root, json, emit, usage }) {
+        requirePositionalId(flags);
+        if (args.length !== 1) throw new Error(`Usage: ${usage}`);
+        if (Object.hasOwn(flags, "reason")) throw new Error(`Unexpected --reason. Usage: ${usage}`);
+        const result = unblockTask(fs, root, args[0]);
+        emit(json ? result : `Cleared explicit blocker for ${result.id}.`);
         return 0;
       },
     },

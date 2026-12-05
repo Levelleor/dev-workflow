@@ -74,6 +74,12 @@ function readDocument(root: string, file: string, raw: string, issues: DocumentD
     if (metadata.blocked !== undefined && typeof metadata.blocked !== "boolean") {
       issue("Blocked must be a boolean.", "blocked");
     }
+    const reason = metadata.blocked_reason;
+    if (metadata.blocked === true && (typeof reason !== "string" || !reason.trim())) {
+      issue("Explicitly blocked stories require a non-empty blocked_reason.", keys.has("blocked_reason") ? "blocked_reason" : "blocked");
+    } else if (reason !== undefined && (typeof reason !== "string" || !reason.trim())) {
+      issue("blocked_reason must be a non-empty string.", "blocked_reason");
+    }
   }
 
   return {

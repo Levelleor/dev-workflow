@@ -27,7 +27,12 @@ export function taskDependencyIds(task: RecordEntry): string[] {
 
 export function taskBlockers(task: RecordEntry, all: ReadonlyMap<string, RecordEntry>): string[] {
   const reasons: string[] = [];
-  if (task.metadata.blocked === true) reasons.push("Explicitly blocked");
+  if (task.metadata.blocked === true) {
+    const reason = task.metadata.blocked_reason;
+    reasons.push(typeof reason === "string" && reason.trim()
+      ? reason.trim()
+      : "Explicitly blocked (no reason provided)");
+  }
   const parent = task.metadata.parent;
   if (typeof parent !== "string" || all.get(parent)?.type !== "prd") {
     reasons.push(`Missing PRD parent: ${String(parent ?? "(none)")}`);
@@ -147,6 +152,49 @@ function changeStatus(fs: FileSystem, record: RecordEntry, status: "in-progress"
   const end = parsed.start + field.range[1];
   const newline = /\r?\n$/.exec(raw.slice(start, end))?.[0] ?? "";
   writeFileAtomically(fs, record.file, raw.slice(0, start) + status + newline + raw.slice(end));
+}
+
+export type TaskBlockState = { id: string; blocked: boolean; blocked_reason?: string };
+
+/** Change only the explicit claim gate; dependencies and lifecycle remain independent. */
+function changeTaskBlock(fs: FileSystem, root: string, id: string, reason?: string): TaskBlockState {
+  if (!/^STORY-\d{4,}$/.test(id)) throw new Error("Expected a stable task ID such as STORY-0001.");
+  return withRecordLock(fs, root, () => {
+    const matches = listRecords(fs, root, "story").filter((task) => task.id === id);
+    if (!matches.length) throw new Error(`Unknown task: ${id}`);
+    if (matches.length > 1) throw new Error(`Duplicate task ID: ${id}`);
+    const task = matches[0];
+    if (reason !== undefined && !available.has(task.status) && task.status !== "proposed") {
+      throw new Error(`Cannot block ${id} with status '${task.status}'; only proposed, pending or ready tasks may be blocked.`);
+    }
+    const raw = fs.readFileSync(task.file, "utf8");
+    const front = readFrontmatter(raw);
+    if (!front) throw new Error(`Missing frontmatter for ${id}.`);
+    if (reason === undefined) {
+      front.document.delete("blocked");
+      front.document.delete("blocked_reason");
+    } else {
+      front.document.set("blocked", true);
+      front.document.set("blocked_reason", reason);
+    }
+    const newline = raw.slice(0, front.start).endsWith("\r\n") ? "\r\n" : "\n";
+    const header = front.document.toString().replace(/\r?\n/g, newline);
+    const next = raw.slice(0, front.start) + header + raw.slice(front.end);
+    // Reject invalid YAML (for example, aliases to a removed anchor) before writing.
+    readFrontmatter(next);
+    if (next !== raw) writeFileAtomically(fs, task.file, next);
+    return reason === undefined ? { id, blocked: false } : { id, blocked: true, blocked_reason: reason };
+  });
+}
+
+export function blockTask(fs: FileSystem, root: string, id: string, reason: string): TaskBlockState {
+  const text = reason.trim();
+  if (!text) throw new Error("--reason must contain a non-empty blocker reason.");
+  return changeTaskBlock(fs, root, id, text);
+}
+
+export function unblockTask(fs: FileSystem, root: string, id: string): TaskBlockState {
+  return changeTaskBlock(fs, root, id);
 }
 
 function activeTask(fs: FileSystem, root: string, id?: string): RecordEntry {
