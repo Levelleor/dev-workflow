@@ -23,6 +23,31 @@ describe("restricted pi-ultracode-agentctl-bridge", () => {
     expect(allowedArguments("verify", { gate: "unit" })).toEqual(["verify", "unit", "--json"]);
   });
 
+  it("accepts only boolean verbose for verification and completion", async () => {
+    expect(allowedArguments("verify", { gate: "unit", verbose: true })).toEqual(["verify", "unit", "--verbose", "--json"]);
+    expect(allowedArguments("verify", { verbose: false })).toEqual(["verify", "--json"]);
+    expect(allowedArguments("write", { op: "complete", id: "STORY-0002", verbose: true }))
+      .toEqual(["task", "complete", "STORY-0002", "--verbose", "--json"]);
+    expect(allowedArguments("write", { op: "complete", id: "STORY-0002", verbose: false }))
+      .toEqual(["task", "complete", "STORY-0002", "--json"]);
+    for (const verbose of [null, "true", 1, [], {}]) {
+      expect(() => allowedArguments("verify", { verbose })).toThrow();
+      expect(() => allowedArguments("write", { op: "complete", id: "STORY-0002", verbose })).toThrow();
+    }
+    expect(() => allowedArguments("write", { op: "claim", verbose: true })).toThrow();
+    expect(() => allowedArguments("write", { op: "note-add", text: "note", verbose: false })).toThrow();
+    expect(() => allowedArguments("read", { op: "list", verbose: true })).toThrow();
+    const value = { selection: "all", passed: true, checks: [{ name: "unit", passed: true }] };
+    const executor = vi.fn<Executor>(async () => ({ exitCode: 0, stdout: JSON.stringify(value), stderr: "" }));
+    const capabilities = createAgentctlCapabilities(executor);
+    expect(await capabilities[2].execute({}, CONTEXT)).toEqual({ exitCode: 0, value });
+    expect(executor).toHaveBeenCalledWith(["verify", "--json"], CWD, CONTEXT.signal, 600000);
+    await capabilities[2].execute({ verbose: true }, CONTEXT);
+    expect(executor).toHaveBeenLastCalledWith(["verify", "--verbose", "--json"], CWD, CONTEXT.signal, 600000);
+    await capabilities[1].execute({ op: "complete", id: "STORY-0002", verbose: true }, CONTEXT);
+    expect(executor).toHaveBeenLastCalledWith(["task", "complete", "STORY-0002", "--verbose", "--json"], CWD, CONTEXT.signal, 600000);
+  });
+
   it("returns role models and retry settings in one config read", async () => {
     const expected = {
       models: {

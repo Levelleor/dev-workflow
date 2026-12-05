@@ -1,6 +1,7 @@
 import { flag, type Flags } from "./cli-arguments.js";
 import type { CommandDefinition } from "./cli-command.js";
 import { renderTaskPrompt } from "./context.js";
+import { formatVerification, renderVerification, verificationVerbose } from "./verification-output.js";
 import { expandStoryId } from "./story-id.js";
 import { addTaskNote, listTaskNotes, removeTaskNote } from "./task-notes.js";
 import { blockTask, claimTask, completeTask, deferTask, getActiveTaskContext, resumeTask, unblockTask } from "./task.js";
@@ -179,21 +180,20 @@ export const taskCommand: CommandDefinition = {
     {
       name: "complete",
       summary: "Run all verification gates and mark an in-progress task implemented only if they pass.",
-      syntax: "[ID] [--json]",
-      details: "Omit ID to use the active task. All registered gates must pass; failures leave the task in progress and exit 1. Independent review and acceptance are separate.",
+      syntax: "[ID] [--verbose] [--json]",
+      details: "Omit ID to use the active task. All registered gates must pass; failures leave the task in progress and exit 1. Independent review and acceptance are separate. Use --verbose for full verification receipts.",
       run({ args, flags, fs, root, runner, json, emit, output, usage }) {
         requirePositionalId(flags);
         if (args.length > 1) throw new Error(`Usage: ${usage}`);
-        const unknownFlag = Object.keys(flags).find((name) => name !== "json");
+        const unknownFlag = Object.keys(flags).find((name) => name !== "json" && name !== "verbose");
         if (unknownFlag) throw new Error(`Unknown option: --${unknownFlag}. Completion always runs all registered gates.`);
+        const verbose = verificationVerbose(flags);
         const result = completeTask(fs, root, expandStoryId(args[0]), runner);
-        if (json) emit(result);
+        if (json) emit(result.verification
+          ? { ...result, verification: formatVerification(result.verification, verbose) }
+          : result);
         else {
-          for (const check of result.verification?.checks ?? []) {
-            output(`[${check.passed ? "PASS" : "FAIL"}] ${check.name} (${check.durationMs}ms)`);
-            if (check.stdout) output(check.stdout);
-            if (check.stderr) output(check.stderr);
-          }
+          if (result.verification) renderVerification(result.verification, output, verbose);
           emit(result.ok
             ? `${result.id} marked implemented. All verification gates passed; independent review and acceptance are separate.`
             : `Completion rejected for ${result.id}: ${result.message}`);

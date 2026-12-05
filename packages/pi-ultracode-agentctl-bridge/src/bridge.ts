@@ -73,13 +73,19 @@ function gate(value: unknown): string {
   return value;
 }
 
+function verboseArgs(value: unknown): string[] {
+  if (value === undefined || value === false) return [];
+  if (value !== true) throw new Error("verbose must be a boolean.");
+  return ["--verbose"];
+}
+
 /** Fixed commands only. No caller-controlled flags, executable or shell. */
 export function allowedArguments(kind: "read" | "write" | "verify", input: unknown): string[] {
   if (kind === "verify") {
-    const data = shape(input, ["gate"]);
-    return ["verify", ...(data.gate === undefined ? [] : [gate(data.gate)]), "--json"];
+    const data = shape(input, ["gate", "verbose"]);
+    return ["verify", ...(data.gate === undefined ? [] : [gate(data.gate)]), ...verboseArgs(data.verbose), "--json"];
   }
-  const data = shape(input, kind === "read" ? ["op", "id"] : ["op", "id", "text", "noteId"]);
+  const data = shape(input, kind === "read" ? ["op", "id"] : ["op", "id", "text", "noteId", "verbose"]);
   const op = operation(data.op,
     kind === "read" ? ["list", "context", "models", "gates", "notes"] :
       ["claim", "complete", "note-add", "note-remove"]);
@@ -90,10 +96,11 @@ export function allowedArguments(kind: "read" | "write" | "verify", input: unkno
     if (op === "context") return ["task", "getcontext", ...optionalId(data.id), "--json"];
     return ["task", ...optionalId(data.id), "notes", "list", "--json"];
   }
+  if (op !== "complete" && Object.hasOwn(data, "verbose")) throw new Error("verbose is only supported for completion.");
   if (op === "claim") {
     return ["task", "claim", data.id === undefined || data.id === "next" ? "next" : id(data.id), "--json"];
   }
-  if (op === "complete") return ["task", "complete", id(data.id), "--json"];
+  if (op === "complete") return ["task", "complete", id(data.id), ...verboseArgs(data.verbose), "--json"];
   if (op === "note-add") {
     return ["task", ...optionalId(data.id), "notes", "add", noteText(data.text), "--json"];
   }
@@ -131,13 +138,14 @@ const WRITE_SCHEMA = {
     id: { type: "string" },
     text: { type: "string" },
     noteId: { type: "string" },
+    verbose: { type: "boolean" },
   },
   required: ["op"],
   additionalProperties: false,
 };
 const VERIFY_SCHEMA = {
   type: "object",
-  properties: { gate: { type: "string" } },
+  properties: { gate: { type: "string" }, verbose: { type: "boolean" } },
   additionalProperties: false,
 };
 

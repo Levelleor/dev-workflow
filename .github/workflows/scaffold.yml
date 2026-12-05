@@ -72,18 +72,18 @@ jobs:
           (cd "$tmp" && node "$cli" verify list --json > "$tmp/gates.json")
           grep -q '"name": "green"' "$tmp/gates.json"
           (cd "$tmp" && node "$cli" verify --json > "$tmp/all-gates.json")
-          node -e 'const d=require(process.argv[1]); if (!d.passed || d.checks.length !== 1) process.exit(1)' "$tmp/all-gates.json"
+          node -e 'const d=require(process.argv[1]); if (!d.passed || d.checks.length !== 1 || Object.keys(d.checks[0]).sort().join() !== "name,passed") process.exit(1)' "$tmp/all-gates.json"
           (cd "$tmp" && node "$cli" verify green --json > "$tmp/green.json")
           node -e 'const d=require(process.argv[1]); if (!d.passed) process.exit(1)' "$tmp/green.json"
           (cd "$tmp" && node "$cli" verify add quoted -- node -e "process.stdout.write('quoted ok')")
-          (cd "$tmp" && node "$cli" verify quoted --json > "$tmp/quoted.json")
+          (cd "$tmp" && node "$cli" verify quoted --verbose --json > "$tmp/quoted.json")
           node -e 'const d=require(process.argv[1]); if (!d.passed || !d.checks[0].stdout.includes("quoted ok")) process.exit(1)' "$tmp/quoted.json"
           (cd "$tmp" && node "$cli" verify add red -- node -e 'process.exit(2)')
           if (cd "$tmp" && node "$cli" verify red --json > "$tmp/red.json"); then
             echo "A failing gate unexpectedly passed"
             exit 1
           fi
-          node -e 'const d=require(process.argv[1]); if (d.passed || d.checks[0].exitCode !== 2) process.exit(1)' "$tmp/red.json"
+          node -e 'const d=require(process.argv[1]); if (d.passed || d.checks[0].passed || d.checks[0].exitCode !== 2 || d.checks[0].timedOut !== false) process.exit(1)' "$tmp/red.json"
       - name: Check npm package contents
         run: |
           npm pack --workspace @levelleor/agentctl --dry-run --json > pack.json

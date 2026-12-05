@@ -206,7 +206,19 @@ Each gate is a named command in `.agentctl/checks.yaml`, independent of the proj
 
 Register a gate with `agentctl verify add <name> [--timeout SECONDS] -- <command> [args...]`. The `--` delimiter preserves command options. Existing gates cannot be overwritten by this command. Changes are Git-tracked and should be reviewed because registered shell commands run with the invoking user's privileges. There is no gate removal or modification command in this milestone.
 
-Use `--json` for machine-readable receipts containing exit codes, elapsed time, bounded stdout/stderr and timeout state. CLI exit code is 1 when any selected gate fails or configuration is invalid. No gates is an error for `verify`, not a pass.
+Use `--json` for machine-readable verification results. By default, passing checks contain only `name` and `passed`; failed checks retain their command, timeout, exit code, elapsed time, timeout state and bounded stdout/stderr. All checks remain objects in an ordered array, including repeated gates in profiles. Both `verify` and `task complete` use the same output contract (nested under `verification` for completion). Plain text prints a short pass line for passing gates and detailed output for failures.
+
+```sh
+agentctl verify --json
+agentctl verify --verbose --json
+agentctl task complete 54 --verbose --json
+```
+
+```json
+{"selection":"all","passed":true,"checks":[{"name":"unit","passed":true}]}
+```
+
+**JSON migration:** Successful receipts omit detailed fields by default. Use `--verbose` for full receipts in JSON or detailed plain text. Verbose is a boolean flag, not a value or a gate selection; it does not change which gates run or their outcomes. A timeout or execution failure remains a failure, and policy refusals before gate execution do not invent a receipt. CLI exit code is 1 when any selected gate fails or configuration is invalid. No gates is an error for `verify`, not a pass.
 
 `task complete` runs every registered gate afresh and returns exit 1 with diagnostics (including `verification` receipts in JSON when gates ran) on failure. Claiming records the original gate definitions in the ignored `.agentctl/runtime/task-claim.json`. New gates may be added; removal, command changes or shorter timeouts of original gates prevent completion. A missing or invalid claim snapshot blocks completion; for tasks already in progress before upgrading, the coordinator must review the trusted policy, defer the story, resume it to pending and claim it again. Changes to the task, claim or checks configuration during successful execution invalidate the attempt. This is local coordination, not a security boundary against arbitrary filesystem or source edits. No cached receipts or override flags are accepted.
 

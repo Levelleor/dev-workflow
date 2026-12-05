@@ -97,6 +97,7 @@ const originalGates = originalGatesResult.value;
 let feedback = "Initial implementation.";
 let reviewRounds = 0;
 let verified = null;
+let verifiedGateDefinitions = null;
 let latestImplementation = null;
 
 while (reviewRounds < maxReviewRounds) {
@@ -149,6 +150,7 @@ while (reviewRounds < maxReviewRounds) {
 
     verified = await hostCall("agentctl.verify", {});
     if (verified.value.passed && verified.exitCode === 0 && implementation && implementation.completed) {
+      verifiedGateDefinitions = currentGates;
       passed = true;
       break;
     }
@@ -178,7 +180,8 @@ while (reviewRounds < maxReviewRounds) {
     "If evidence is missing, name precisely what is missing and return approved:false rather than searching indefinitely. " +
     "Finish with the structured fields approved, summary and findings. " +
     "Requirements:\n" + assignment +
-    "\nVerification evidence:\n" + JSON.stringify(verified.value),
+    "\nGate definitions read before verification:\n" + JSON.stringify(verifiedGateDefinitions) +
+    "\nVerification evidence (passing checks omit execution logs):\n" + JSON.stringify(verified.value),
     { label: "independent review", phase: "Review", model: reviewerModel,
       agentType: "agentctl-reviewer", schema: REVIEW },
   );

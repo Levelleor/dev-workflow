@@ -28,6 +28,8 @@ The `agentctl.read` context operation returns `{ id, prompt }` in its value, mat
 - `agentctl.write`: claim specific/next task, mark implemented, add/remove task notes.
 - `agentctl.verify`: all verification gates or one named gate.
 
+Verification and completion use failure-focused receipts by default: passing checks contain only `name` and `passed`; failed checks retain full diagnostics. Call `agentctl.verify` with `{ verbose: true }` (or a named `gate`) or `agentctl.write` with `{ op: "complete", id: "STORY-0001", verbose: true }` to request full receipts. Only a boolean is accepted; verbose is not permitted for other operations. The bridge forwards these results unchanged. The workflow uses compact receipts, includes pre-run gate definitions in independent review evidence, and does not rerun gates just to obtain logs.
+
 Mutating operations are versioned, user-granted, and journalled by Ultracode for safe replay. An interrupted mutating call must be reconciled before restarting a run. Do not treat a subprocess exit code as permission to execute any other command.
 
 The workflow is at `.pi/ultracode/workflows/agentctl-sequential-feature.workflow.js`. The workflow reads model and optional thinking effort settings plus retry budgets together through `agentctl.read` with `op: "models"`. Those settings are defined in `.agentctl/models.yaml`, while Pi/Ultracode resolves model selection and thinking. Omitting a model or thinking level delegates to Pi or the selected Ultracode role. A real GitHub PR requires the publisher role to have a valid `git` remote and authenticated `gh` CLI. Without these, the workflow reports a publication blocker and leaves the task implemented, not silently accepted as published.

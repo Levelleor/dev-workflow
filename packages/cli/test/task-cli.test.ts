@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fixture } from "./fixtures.js";
 import { runCli } from "../src/cli.js";
 import { addRecord, findRecord } from "../src/records.js";
@@ -100,6 +100,62 @@ it("returns a structured completion failure and leaves the story in progress", (
   expect(JSON.parse(output.at(-1)!)).toMatchObject({ ok: false, id: task.id, status: "in-progress",
     code: "VERIFICATION_FAILED", verification: { passed: false, checks: [{ stderr: "test failed" }] } });
   expect(fs.readFileSync(task.file, "utf8")).toContain("status: in-progress");
+});
+
+it("projects completion receipts without changing verification enforcement or task state", () => {
+  const { fs, initialize } = fixture();
+  initialize();
+  const prd = addRecord(fs, "/repo", { type: "prd", title: "Product" });
+  const stories = ["Compact", "Verbose", "Plain", "Verbose plain"].map((title) =>
+    addRecord(fs, "/repo", { type: "story", title, parent: prd.id }));
+  const output: string[] = [];
+  const runner = vi.fn(() => ({ exitCode: 0, stdout: "successful stdout", stderr: "successful stderr", durationMs: 12 }));
+  const run = (...argv: string[]) => {
+    output.length = 0;
+    return runCli(argv, { fs, cwd: "/repo", runner, output: (value) => output.push(value), error: () => {} });
+  };
+  const [compact, verbose, plain, verbosePlain] = stories;
+  expect(run("task", "claim", compact.id)).toBe(0);
+  expect(run("task", "complete", compact.id, "--verbose=false", "--json")).toBe(1);
+  expect(run("task", "complete", compact.id, "--skip-verification", "--verbose")).toBe(1);
+  expect(runner).not.toHaveBeenCalled();
+  expect(findRecord(fs, "/repo", compact.id).status).toBe("in-progress");
+  expect(run("task", "complete", compact.id, "--json")).toBe(0);
+  expect(JSON.parse(output[0])).toEqual({ ok: true, id: compact.id, status: "implemented",
+    verification: { selection: "all", passed: true, checks: [{ name: "scaffold", passed: true }] } });
+  expect(run("task", "claim", verbose.id)).toBe(0);
+  expect(run("task", "complete", "--verbose", verbose.id, "--json")).toBe(0);
+  expect(JSON.parse(output[0])).toEqual({ ok: true, id: verbose.id, status: "implemented",
+    verification: { selection: "all", passed: true, checks: [{ name: "scaffold", command: "npm test",
+      timeoutSeconds: 5, passed: true, exitCode: 0, stdout: "successful stdout", stderr: "successful stderr",
+      durationMs: 12, timedOut: false }] } });
+  expect(run("task", "claim", plain.id)).toBe(0);
+  expect(run("task", "complete", plain.id)).toBe(0);
+  expect(output).toEqual(["[PASS] scaffold", expect.stringContaining("marked implemented")]);
+  expect(run("task", "claim", verbosePlain.id)).toBe(0);
+  expect(run("task", "complete", verbosePlain.id, "--verbose")).toBe(0);
+  expect(output).toEqual(["[PASS] scaffold (12ms)", "successful stdout", "successful stderr", expect.stringContaining("marked implemented")]);
+  expect(runner).toHaveBeenCalledTimes(4);
+  for (const story of stories) expect(findRecord(fs, "/repo", story.id).status).toBe("implemented");
+});
+
+it("does not fabricate verification receipts for a completion rejected before execution", () => {
+  const { fs, initialize } = fixture();
+  initialize();
+  const prd = addRecord(fs, "/repo", { type: "prd", title: "Product" });
+  const story = addRecord(fs, "/repo", { type: "story", title: "Missing baseline", parent: prd.id });
+  const output: string[] = [];
+  const runner = vi.fn(() => ({ exitCode: 0, stdout: "", stderr: "", durationMs: 1 }));
+  const run = (...argv: string[]) => runCli(argv, { fs, cwd: "/repo", runner, output: (v) => output.push(v) });
+  expect(run("task", "claim", story.id)).toBe(0);
+  fs.unlinkSync("/repo/.agentctl/runtime/task-claim.json");
+  for (const flags of [[], ["--verbose"]]) {
+    expect(run("task", "complete", story.id, "--json", ...flags)).toBe(1);
+    const result = JSON.parse(output.at(-1)!);
+    expect(result).toMatchObject({ ok: false, id: story.id, status: "in-progress", code: "MISSING_BASELINE" });
+    expect(result).not.toHaveProperty("verification");
+  }
+  expect(runner).not.toHaveBeenCalled();
 });
 
 describe("deferred stories", () => {
