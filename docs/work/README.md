@@ -12,7 +12,7 @@ Task records have a stable ID, parent requirement, explicit dependencies and ver
 
 ## Deferred work
 
-Use `agentctl work add --title "Explore an idea" --parent PRD-0001 --status deferred` to record a story without scheduling it. `agentctl task defer STORY-0001` postpones proposed, pending, ready, or in-progress work. Stop any active worker before deferring an in-progress story; the task slot is released but file changes are not reverted. `agentctl work list --status deferred` lists postponed work. `agentctl task resume STORY-0001` returns a deferred story to pending, without claiming it or bypassing dependencies. Deferred work does not count as active or satisfy dependencies. New stories still default to pending.
+Use `agentctl work add --title "Explore an idea" --parent PRD-0001 --status deferred --reason "Revisit later"` to record a story without scheduling it. `agentctl task defer STORY-0001 --reason "Revisit later"` postpones proposed, pending, ready, or in-progress work. Stop any active worker before deferring an in-progress story; the task slot is released but file changes are not reverted. `agentctl work list --status deferred --fields id,summary,deferred_reason` lists postponed work. `agentctl task resume STORY-0001` returns a deferred story to pending and removes its deferral reason, without claiming it or bypassing dependencies. Deferred work does not count as active or satisfy dependencies. New stories still default to pending.
 
 ## Task-local notes
 

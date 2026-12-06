@@ -334,7 +334,7 @@ export function completeTask(fs: FileSystem, root: string, id?: string, runner?:
 }
 
 /** Explicit planning transitions never claim work or change its dependencies. */
-function transitionDeferredTask(fs: FileSystem, root: string, id: string, status: "deferred" | "pending"): RecordEntry {
+function transitionDeferredTask(fs: FileSystem, root: string, id: string, status: "deferred" | "pending", reason?: string): RecordEntry {
   return withRecordLock(fs, root, () => {
     if (!/^STORY-\d{4,}$/.test(id)) throw new Error(`Expected a stable task ID such as STORY-0001, got '${id}'.`);
     const matches = listRecords(fs, root, "story").filter((task) => task.id === id);
@@ -343,13 +343,24 @@ function transitionDeferredTask(fs: FileSystem, root: string, id: string, status
     if (!task) throw new Error(`No task with ID ${id} exists.`);
     const allowed = status === "deferred" ? deferrable.has(task.status) : task.status === "deferred";
     if (!allowed) throw new Error(`Cannot ${status === "deferred" ? "defer" : "resume"} ${id} from status '${task.status}'.`);
-    changeStatus(fs, task, status);
-    return { ...task, status, metadata: { ...task.metadata, status } };
+    const raw = fs.readFileSync(task.file, "utf8");
+    const front = readFrontmatter(raw);
+    if (!front) throw new Error(`Missing frontmatter for ${id}.`);
+    front.document.set("status", status);
+    if (reason === undefined) front.document.delete("deferred_reason");
+    else front.document.set("deferred_reason", reason);
+    const newline = raw.slice(0, front.start).endsWith("\r\n") ? "\r\n" : "\n";
+    const next = raw.slice(0, front.start) + front.document.toString().replace(/\r?\n/g, newline) + raw.slice(front.end);
+    const parsed = readFrontmatter(next);
+    if (!parsed) throw new Error(`Missing frontmatter for ${id}.`);
+    writeFileAtomically(fs, task.file, next);
+    return { ...task, status, metadata: parsed.metadata };
   });
 }
 
-export function deferTask(fs: FileSystem, root: string, id: string): RecordEntry {
-  return transitionDeferredTask(fs, root, id, "deferred");
+export function deferTask(fs: FileSystem, root: string, id: string, reason: string): RecordEntry {
+  if (typeof reason !== "string" || !reason.trim()) throw new Error("--reason must contain a non-empty deferral reason.");
+  return transitionDeferredTask(fs, root, id, "deferred", reason.trim());
 }
 
 export function resumeTask(fs: FileSystem, root: string, id: string): RecordEntry {

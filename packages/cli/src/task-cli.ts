@@ -74,13 +74,17 @@ export const taskCommand: CommandDefinition = {
     {
       name: "defer",
       summary: "Postpone a story and remove it from the implementation queue.",
-      syntax: "ID [--json]",
-      details: "Accepts proposed, pending, ready, or in-progress stories. Deferring in-progress work releases the task slot but does not undo file changes. Stop any active worker before deferring.",
+      syntax: "ID --reason TEXT [--json]",
+      details: "A non-empty reason is required. Accepts proposed, pending, ready, or in-progress stories. Deferring in-progress work releases the task slot but does not undo file changes. Stop any active worker before deferring.",
       run({ args, flags, fs, root, json, emit, usage }) {
         requirePositionalId(flags);
         if (args.length !== 1) throw new Error(`Usage: ${usage}`);
-        const task = deferTask(fs, root, expandStoryId(args[0]));
-        emit(json ? { id: task.id, status: task.status } : `${task.id} marked deferred.`);
+        const unknown = Object.keys(flags).find((name) => name !== "json" && name !== "reason");
+        if (unknown) throw new Error(`Unknown option: --${unknown}`);
+        const reason = flag(flags, "reason");
+        if (!reason?.trim()) throw new Error("--reason must contain a non-empty deferral reason.");
+        const task = deferTask(fs, root, expandStoryId(args[0]), reason);
+        emit(json ? { id: task.id, status: task.status, deferred_reason: task.metadata.deferred_reason } : `${task.id} marked deferred: ${task.metadata.deferred_reason}`);
         return 0;
       },
     },
@@ -92,6 +96,8 @@ export const taskCommand: CommandDefinition = {
       run({ args, flags, fs, root, json, emit, usage }) {
         requirePositionalId(flags);
         if (args.length !== 1) throw new Error(`Usage: ${usage}`);
+        const unknown = Object.keys(flags).find((name) => name !== "json");
+        if (unknown) throw new Error(`Unknown option: --${unknown}`);
         const task = resumeTask(fs, root, expandStoryId(args[0]));
         emit(json ? { id: task.id, status: task.status } : `${task.id} marked pending.`);
         return 0;

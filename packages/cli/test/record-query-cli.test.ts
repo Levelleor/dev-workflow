@@ -46,7 +46,7 @@ describe("record lookup commands", () => {
     const options = { fs, cwd: "/templates", output: (message: string) => output.push(message) };
     expect(runCli(["knowledge", "--help"], options)).toBe(0);
     expect(output[0]).toContain('agentctl knowledge search "task claims" --type adr');
-    expect(output[0]).toContain("show ID [ID ...] [--body | --fields LIST]");
+    expect(output[0]).toContain("show ID [ID ...] [--body | --fields LIST | --section LIST]");
     expect(output[0]).not.toContain("agentctl work");
     expect(runCli(["help", "work"], options)).toBe(0);
     expect(output[1]).toContain("--dependencies-of");
@@ -428,13 +428,63 @@ describe("record lookup commands", () => {
     }
   });
 
+  it("offers bounded summaries with authored precedence and type-specific fallback", () => {
+    const { record, json } = repository();
+    record("story", "STORY-0001", "One", "Background.\n\n## Outcome\n\n**Specific** outcome.\n\n## Acceptance criteria\n\nOther detail.");
+    record("story", "STORY-0002", "Two", "Body detail.", { summary: "Authored summary." });
+    record("story", "STORY-0003", "Three", "## Outcome\n\n" + "x".repeat(600));
+    record("story", "STORY-0004", "Empty", "## Outcome\n\n## Acceptance criteria");
+    record("adr", "ADR-0001", "Decision", "## Context\n\nBackground.\n\n## Decision\n\nUse SQLite.");
+    expect(json("work", "list", "--fields", "id,summary")).toEqual({ results: [
+      { id: "STORY-0001", summary: "Specific outcome." },
+      { id: "STORY-0002", summary: "Authored summary." },
+      { id: "STORY-0003", summary: "x".repeat(399) + "…" },
+      { id: "STORY-0004", summary: null },
+    ] });
+    expect(json("work", "show", "2", "1", "--fields", "summary")).toEqual({
+      "STORY-0002": { summary: "Authored summary." }, "STORY-0001": { summary: "Specific outcome." },
+    });
+    expect(json("knowledge", "search", "SQLite", "--fields", "id,summary,excerpt").results).toEqual([
+      { id: "ADR-0001", summary: "Use SQLite.", excerpt: "Use SQLite." },
+    ]);
+  });
+
+  it("retrieves selected Markdown sections in batches with null for missing and empty text for empty sections", () => {
+    const { record, json, call } = repository();
+    record("story", "STORY-0001", "One", "## Outcome\n\nDo it.\n\n### Nested\n\n```md\n## Fake\n```\n\n## Acceptance criteria\n\n- Pass\n\n## Notes\n\nKeep out.");
+    record("story", "STORY-0002", "Two", "## Outcome\n\n## Notes\n\nOther.");
+    expect(json("work", "show", "1", "2", "--section", "outcome,acceptance-criteria")).toEqual({
+      "STORY-0001": { outcome: "Do it.\n\n### Nested\n\n```md\n## Fake\n```", "acceptance-criteria": "- Pass" },
+      "STORY-0002": { outcome: "", "acceptance-criteria": null },
+    });
+    expect(json("work", "show", "1", "--section", "notes")).toEqual({ "STORY-0001": { notes: "Keep out." } });
+    expect(call("work", "show", "1", "--section", "outcome", "--body", "--json").code).toBe(1);
+    expect(call("work", "show", "1", "--section-file", "outcome=file", "--json").code).toBe(1);
+    expect(call("work", "show", "1", "--section", "outcome", "--fields", "summary", "--json").code).toBe(1);
+    record("story", "STORY-0003", "Duplicate", "## Outcome\n\nFirst.\n\n## Outcome\n\nSecond.");
+    expect(call("work", "show", "1", "3", "--section", "outcome", "--json")).toMatchObject({ code: 1, output: "", error: expect.stringContaining("Ambiguous section") });
+  });
+
+  it("accepts authored summaries on all creation commands and rejects invalid summaries", () => {
+    const { json, call } = repository();
+    const prd = json("knowledge", "add", "--type", "prd", "--title", "Product", "--summary", "Product summary");
+    const story = json("work", "add", "--title", "Story", "--parent", prd.id, "--summary", "Story summary");
+    const note = json("knowledge", "capture", "Note", "--source", story.id, "--summary", "Note summary");
+    expect(json("knowledge", "show", prd.id, note.id, "--fields", "summary")).toEqual({
+      [prd.id]: { summary: "Product summary" }, [note.id]: { summary: "Note summary" },
+    });
+    expect(json("work", "show", story.id, "--fields", "summary")).toEqual({ [story.id]: { summary: "Story summary" } });
+    expect(call("work", "add", "--title", "Bad", "--parent", prd.id, "--summary", "x".repeat(401)).code).toBe(1);
+    expect(call("knowledge", "capture", "Bad", "--source", story.id, "--summary", " ").code).toBe(1);
+  });
+
   it.each([
     [["knowledge", "search", " "], "Search text must not be empty"],
     [["knowledge", "list", "--status"], "--status requires a value"],
     [["knowledge", "list", "--accepted-since", "2025-02-29"], "valid YYYY-MM-DD date"],
     [["knowledge", "list", "--limit", "0"], "positive integer"],
     [["knowledge", "list", "--fields", "id,typo"], "Unknown result field: typo"],
-    [["knowledge", "show", "ADR-0001", "--section", "Decision"], "Unknown option: --section"],
+    [["knowledge", "show", "ADR-0001", "--section", "Decision"], "lowercase section names"],
     [["work", "list", "--priority", "6"], "integer from 1 to 5"],
     [["work", "list", "--transitive"], "--transitive requires"],
     [["work", "list", "--depends-on", "STORY-0001", "--dependencies-of", "STORY-0002"], "Use either"],

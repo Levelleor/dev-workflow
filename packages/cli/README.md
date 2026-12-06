@@ -100,12 +100,16 @@ Dependency lookup uses the story IDs in `depends_on` and `blocked_by`. It follow
 
 An empty automatic scan returns `{}`. Unknown, malformed or ambiguous IDs fail with exit code 1 and no partial result. JSON indentation and `task claim` diagnostics are unchanged.
 
-Use `--fields` to select comma-separated fields for show, list and search results. Every projected record is an object, even with one field; explicitly selected but absent fields are `null`. `file`, `blocked` and `blocked_reason` are also available; `excerpt` is search-only.
+Use `--fields` to select comma-separated fields for show, list and search results. Every projected record is an object, even with one field; explicitly selected but absent fields are `null`. `file`, `blocked`, `blocked_reason` and `deferred_reason` are also available; `excerpt` is search-only.
+
+For discovery, use `--fields id,title,status,summary`. `summary` is an optional authored frontmatter string (set with `--summary TEXT` on record creation) or a deterministic extract from the preferred introductory section: Outcome for stories, Problem for PRDs/brainstorms, Decision for ADRs, Discovery for notes, Question for research. If that section has no usable prose, the first meaningful prose/list content is used; empty records yield `null`. Summaries are bounded to 400 Unicode characters including any ellipsis. No model calls are made. Authored summaries are validated by `docs lint`; update them when requirements change. Search excerpts remain short query-specific matches, separate from summaries. Existing default result fields are unchanged.
 
 Both show commands accept one or more IDs, deduplicate aliases and preserve request order. `work show` accepts numeric story IDs, while `knowledge show` accepts canonical IDs for knowledge records. Missing, invalid, ambiguous or incompatible IDs fail without partial output.
 
 ```sh
 agentctl work show 54 55 --fields status --json
+agentctl work show 54 55 --fields title,summary --json
+agentctl work show 54 55 --section outcome,acceptance-criteria --json
 agentctl knowledge show PRD-0001 ADR-0001 --body --json
 ```
 
@@ -116,7 +120,7 @@ agentctl knowledge show PRD-0001 ADR-0001 --body --json
 }
 ```
 
-Full show JSON uses the same canonical ID keys, with flattened frontmatter, canonical type/title/status/file/body and no redundant ID. The body has no frontmatter or leading blank lines. Custom metadata is retained; canonical properties take precedence, and conflicting custom values (including a custom `frontmatter` property) are preserved in a reserved `frontmatter` object only when needed. Identical redundant values are omitted. The absolute file path is unchanged. Explicit `--fields id` still returns an ID field. `--body --json` returns an ID-keyed map of Markdown strings; it cannot be combined with `--fields`. Single-record plain Markdown output is unchanged; batched plain output labels and separates records.
+Full show JSON uses the same canonical ID keys, with flattened frontmatter, canonical type/title/status/file/body and no redundant ID. The body has no frontmatter or leading blank lines. Custom metadata is retained; canonical properties take precedence, and conflicting custom values (including a custom `frontmatter` property) are preserved in a reserved `frontmatter` object only when needed. Identical redundant values are omitted. The absolute file path is unchanged. Explicit `--fields id` still returns an ID field. `--body --json` returns an ID-keyed map of Markdown strings; it cannot be combined with `--fields`. Single-record plain Markdown output is unchanged; batched plain output labels and separates records. `--section NAME[,NAME...]` selects exact Markdown from level-two headings using lowercase slugs (e.g. `acceptance-criteria`); nested headings and code fences are preserved, missing sections return `null`, and present empty sections return `""`. Ambiguous matching headings fail the entire batch. Section mode cannot be combined with `--body` or `--fields` and returns ID-keyed section objects even for one section.
 
 **JSON migration:** Consumers of the previous single-record JSON must access `response[id]` instead of `response`; frontmatter fields are directly on that record. Body-only callers also access `response[id]`. Unlimited list callers must use `response.results` instead of treating the response as an array. Limited list and search envelopes are unchanged. See `agentctl knowledge --help` or `agentctl work --help` for available filters and fields.
 
@@ -175,13 +179,13 @@ New stories start `pending`. Optional frontmatter includes `priority: 1` (highes
 To record a story for future consideration or postpone existing work:
 
 ```sh
-agentctl work add --title "Explore caching" --parent PRD-0001 --status deferred
-agentctl task defer STORY-0001
-agentctl work list --status deferred
+agentctl work add --title "Explore caching" --parent PRD-0001 --status deferred --reason "Revisit after prerequisites"
+agentctl task defer STORY-0001 --reason "Revisit after prerequisites"
+agentctl work list --status deferred --fields id,summary,deferred_reason
 agentctl task resume STORY-0001
 ```
 
-Creation accepts `pending` (default), `ready`, `proposed`, or `deferred`. Defer accepts proposed, pending, ready, and in-progress stories; stop any running worker first, since deferring an active story releases its task slot without reverting changes. Resume accepts only deferred stories and returns them to pending without claiming them. Existing dependency, priority, and ownership checks still apply at claim time. Both transition commands require an explicit story ID and support `--json`. Deferred work is excluded from active counts and does not resolve dependencies.
+Creation accepts `pending` (default), `ready`, `proposed`, or `deferred`. Creating deferred work or deferring an existing story requires `--reason TEXT`, persisted as `deferred_reason`; resume clears that field atomically with the status change, independently of blockers. Existing deferred stories without a reason remain resumable but must receive a non-empty `deferred_reason` to pass docs lint. Reasons on non-deferred stories are invalid. Defer accepts proposed, pending, ready, and in-progress stories; stop any running worker first, since deferring an active story releases its task slot without reverting changes. Resume accepts only deferred stories and returns them to pending without claiming them. Existing dependency, priority, and ownership checks still apply at claim time. Both transition commands require an explicit story ID and support `--json`. Deferred work is excluded from active counts and does not resolve dependencies.
 
 `.agentctl/project.yaml` defines `context.include` for common project documents and `context.reference` for optional paths. The complete prompt embeds the story, parent PRD, relevant accepted decisions and active task plan where present. Context collection and rendering are separate: `agentctl task getcontext` returns the Markdown assignment; `agentctl task getcontext --json` returns only `{ id, prompt }`; `agentctl task getcontext --json --structured` returns `{ task, project, related, references }` without a prompt. `--structured` requires `--json`. This replaces the former combined JSON response and avoids sending document content twice. Consumers needing task metadata or individual documents should use the structured mode; consumers using the prompt should validate `id` instead of `task.id`. Missing essential context makes `getcontext` fail, but the claim remains in-progress; correct the missing document and retry with the same ID. `agentctl config show --json` returns the configured models, optional thinking levels and retry budgets together; task context and gate reads remain separate.
 

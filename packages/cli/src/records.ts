@@ -2,6 +2,7 @@ import { basename, join } from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { formatDiagnostic } from "./document-links.js";
 import { lintNewDocument } from "./documents.js";
+import { validSummary, summaryMaxLength } from "./record-content.js";
 import { readFrontmatter } from "./frontmatter.js";
 import { withRecordLock, writeFileAtomically, type FileSystem } from "./fs.js";
 import { escapeMarkdownText, fragmentHasBoundary, markdownTitle, parseMarkdown } from "./markdown.js";
@@ -69,6 +70,8 @@ export type NewRecord = {
   type: RecordType;
   title: string;
   status?: StoryInitialStatus;
+  summary?: string;
+  deferredReason?: string;
   parent?: string;
   source?: string;
   related?: string[];
@@ -99,6 +102,13 @@ export function addRecord(fs: FileSystem, root: string, input: NewRecord): Recor
   if (input.status !== undefined && (input.type !== "story" || !storyInitialStatuses.includes(input.status))) {
     throw new Error(`Initial story status must be one of: ${storyInitialStatuses.join(", ")}.`);
   }
+  if (input.summary !== undefined && !validSummary(input.summary)) {
+    throw new Error(`Summary must be non-empty text of at most ${summaryMaxLength} characters.`);
+  }
+  if (input.status === "deferred" && (typeof input.deferredReason !== "string" || !input.deferredReason.trim())) {
+    throw new Error("Deferred stories require a non-empty --reason.");
+  }
+  if (input.status !== "deferred" && input.deferredReason !== undefined) throw new Error("--reason requires --status deferred.");
   const sections = renderSections(input);
   return withRecordLock(fs, root, () => {
     const { directory, prefix, initialStatus } = recordTypes[input.type];
@@ -118,6 +128,8 @@ export function addRecord(fs: FileSystem, root: string, input: NewRecord): Recor
       id, type: input.type, status: input.status ?? initialStatus,
       created_at: new Date().toISOString().slice(0, 10),
     };
+    if (input.summary !== undefined) metadata.summary = input.summary.replace(/\s+/gu, " ").trim();
+    if (input.deferredReason !== undefined) metadata.deferred_reason = input.deferredReason.trim();
     if (input.parent) metadata.parent = input.parent;
     if (input.source) metadata.source = input.source;
     if (input.type === "story") {

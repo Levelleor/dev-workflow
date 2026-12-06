@@ -11,7 +11,7 @@ This repository uses `agentctl` for work planning and task state. Pi loads this 
 
 Use `agentctl work` and `agentctl knowledge` instead of manually finding planning documents. Project context is declared in `.agentctl/project.yaml`; optional paths are references only.
 
-Find records with `agentctl knowledge search "topic"` or `agentctl work search "topic"`. Read a match with `show ID --body`. Use `agentctl knowledge --help` or `agentctl work --help` for filters and dependency lookup.
+Find records with `agentctl knowledge search "topic"` or `agentctl work search "topic"`. Discover with `list --fields id,title,status,summary --json`, or `search "topic" --fields id,summary,excerpt --json`. Inspect shortlisted records with `show ID --fields title,summary --json` or `show ID --section outcome,acceptance-criteria --json` (story sections). Read full bodies only when needed with `show ID --body`; use full `task getcontext` for the claimed assignment. Use `agentctl knowledge --help` or `agentctl work --help` for filters and dependency lookup.
 
 Use `agentctl knowledge add -h` or `agentctl work add -h` for section names and examples of supplying Markdown. Run `agentctl docs lint` after editing docs directly.
 
