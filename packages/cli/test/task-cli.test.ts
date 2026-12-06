@@ -173,9 +173,10 @@ describe("deferred stories", () => {
 
   it("creates a deferred story, filters it, excludes it from active counts and claims, and resumes it", () => {
     const { fs, prd, run, output, last, errors } = setup();
-    expect(run(["work", "add", "--title", "Later", "--parent", prd.id, "--status", "deferred", "--section", "outcome=Keep this idea", "--json"])).toBe(0);
+    expect(run(["work", "add", "--title", "Later", "--parent", prd.id, "--status", "deferred", "--reason", "Later", "--section", "outcome=Keep this idea", "--json"])).toBe(0);
     const id = last().id;
     expect(last().status).toBe("deferred");
+    expect(findRecord(fs, "/repo", id).metadata.deferred_reason).toBe("Later");
     const original = fs.readFileSync(findRecord(fs, "/repo", id).file, "utf8");
     expect(run(["status", "--json"])).toBe(0);
     expect(last().activeStories).toBe(0);
@@ -188,7 +189,7 @@ describe("deferred stories", () => {
     expect(last().code).toBe("TASK_NOT_READY");
     expect(run(["task", "resume", id, "--json"])).toBe(0);
     expect(last()).toEqual({ id, status: "pending" });
-    expect(fs.readFileSync(findRecord(fs, "/repo", id).file, "utf8")).toBe(original.replace("status: deferred", "status: pending"));
+    expect(fs.readFileSync(findRecord(fs, "/repo", id).file, "utf8")).toBe(original.replace("status: deferred", "status: pending").replace("deferred_reason: Later\n", ""));
     expect(run(["task", "claim", "next", "--json"])).toBe(0);
     expect(last().task.id).toBe(id);
     expect(errors).toEqual([]);
@@ -198,13 +199,13 @@ describe("deferred stories", () => {
     const { fs, prd, run, last } = setup();
     const first = addRecord(fs, "/repo", { type: "story", title: "First", parent: prd.id });
     const dependent = addRecord(fs, "/repo", { type: "story", title: "Dependent", parent: prd.id, dependsOn: [first.id] });
-    expect(run(["task", "defer", first.id, "--json"])).toBe(0);
-    expect(last()).toEqual({ id: first.id, status: "deferred" });
+    expect(run(["task", "defer", first.id, "--reason", "Later", "--json"])).toBe(0);
+    expect(last()).toEqual({ id: first.id, status: "deferred", deferred_reason: "Later" });
     expect(run(["task", "claim", "next", "--json"])).toBe(2);
     expect(last().code).toBe("ALL_BLOCKED");
     expect(run(["task", "resume", first.id])).toBe(0);
     expect(run(["task", "claim", first.id])).toBe(0);
-    expect(run(["task", "defer", first.id])).toBe(0);
+    expect(run(["task", "defer", first.id, "--reason", "Later"])).toBe(0);
     expect(run(["task", "claim", dependent.id, "--json"])).toBe(2);
     expect(last().code).toBe("TASK_BLOCKED");
     expect(findRecord(fs, "/repo", first.id).status).toBe("deferred");
@@ -222,12 +223,16 @@ describe("deferred stories", () => {
     expect(id).toBe("STORY-0001");
     expect(last().status).toBe("pending");
     expect(run(["task", "resume", id])).toBe(1);
+    expect(run(["task", "defer", id])).toBe(1);
+    expect(run(["task", "defer", id, "--reason", " "])).toBe(1);
+    expect(run([...create, "--status", "deferred"])).toBe(1);
+    expect(run([...create, "--reason", "Invalid"])).toBe(1);
     expect(run(["task", "defer", "STORY-9999"])).toBe(1);
     expect(run(["task", "defer", "next"])).toBe(1);
     expect(run(["task", "defer", "--id", id])).toBe(1);
     expect(run(["task", "claim", id])).toBe(0);
     expect(run(["task", "complete", id])).toBe(0);
-    expect(run(["task", "defer", id])).toBe(1);
+    expect(run(["task", "defer", id, "--reason", "Later"])).toBe(1);
     expect(findRecord(fs, "/repo", id).status).toBe("implemented");
     expect(errors.at(-1)).toContain("Cannot defer");
   });
@@ -237,9 +242,9 @@ describe("deferred stories", () => {
     expect(run(["work", "add", "--title", "Idea", "--parent", prd.id, "--status", status, "--json"])).toBe(0);
     const id = last().id;
     expect(last().status).toBe(status);
-    expect(run(["task", "defer", id, "--json"])).toBe(0);
+    expect(run(["task", "defer", id, "--reason", "Later", "--json"])).toBe(0);
     expect(last().status).toBe("deferred");
-    expect(run(["task", "defer", id])).toBe(1);
+    expect(run(["task", "defer", id, "--reason", "Later"])).toBe(1);
     expect(run(["task", "resume", id])).toBe(0);
   });
 });
@@ -332,11 +337,12 @@ describe("explicit task blockers", () => {
     expect(run("task", "claim", prerequisite.id)).toBe(0);
     expect(run("task", "complete", prerequisite.id)).toBe(0);
     expect(run("task", "block", story.id, "--reason", "External approval")).toBe(0);
-    expect(run("task", "defer", story.id)).toBe(0);
+    expect(run("task", "defer", story.id, "--reason", "Later")).toBe(0);
     expect(findRecord(fs, "/repo", story.id).metadata).toMatchObject({
-      status: "deferred", blocked: true, blocked_reason: "External approval",
+      status: "deferred", blocked: true, blocked_reason: "External approval", deferred_reason: "Later",
     });
     expect(run("task", "resume", story.id)).toBe(0);
+    expect(findRecord(fs, "/repo", story.id).metadata).not.toHaveProperty("deferred_reason");
     expect(run("task", "claim", "next", "--json")).toBe(2);
     expect(json().blocked).toEqual([{ id: story.id, reasons: ["External approval"] }]);
     expect(run("task", "unblock", story.id)).toBe(0);
@@ -370,8 +376,8 @@ describe("numeric story IDs", () => {
     expect(json().id).toBe(story.id);
     expect(run("task", "unblock", "0001", "--json")).toBe(0);
     expect(json().id).toBe(story.id);
-    expect(run("task", "defer", "1", "--json")).toBe(0);
-    expect(json()).toEqual({ id: story.id, status: "deferred" });
+    expect(run("task", "defer", "1", "--reason", "Later", "--json")).toBe(0);
+    expect(json()).toEqual({ id: story.id, status: "deferred", deferred_reason: "Later" });
     expect(run("task", "resume", "1", "--json")).toBe(0);
     expect(json()).toEqual({ id: story.id, status: "pending" });
     expect(run("task", "1", "notes", "add", "Numeric note", "--json")).toBe(0);

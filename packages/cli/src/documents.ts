@@ -1,6 +1,7 @@
 import { basename, dirname, join } from "node:path";
 import { documentLinkChecker, documentPath, type DocumentDiagnostic } from "./document-links.js";
 import type { FileSystem } from "./fs.js";
+import { validSummary, summaryMaxLength } from "./record-content.js";
 import { FrontmatterError, readFrontmatter } from "./frontmatter.js";
 import { markdownTitle, parseMarkdown } from "./markdown.js";
 import { NoteFormatError, parseNotes } from "./note-sections.js";
@@ -66,7 +67,17 @@ function readDocument(root: string, file: string, raw: string, issues: DocumentD
   if ((type || plan) && frontmatter && (typeof metadata.status !== "string" || !metadata.status.trim())) {
     issue("Expected a nonempty status.", "status");
   }
+  if (type && type !== "workflow" && metadata.summary !== undefined && !validSummary(metadata.summary)) {
+    issue(`Summary must be non-empty text of at most ${summaryMaxLength} characters.`, "summary");
+  }
   if (type === "story") {
+    if (metadata.status === "deferred") {
+      if (typeof metadata.deferred_reason !== "string" || !metadata.deferred_reason.trim()) {
+        issue("Deferred stories require a non-empty deferred_reason.", keys.has("deferred_reason") ? "deferred_reason" : "status");
+      }
+    } else if (metadata.deferred_reason !== undefined) {
+      issue("deferred_reason is only valid for deferred stories.", "deferred_reason");
+    }
     if (metadata.priority !== undefined && (typeof metadata.priority !== "number"
       || !Number.isInteger(metadata.priority) || metadata.priority < 1 || metadata.priority > 5)) {
       issue("Priority must be an integer from 1 to 5.", "priority");

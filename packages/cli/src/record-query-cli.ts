@@ -1,17 +1,18 @@
-import { flag, type Flags } from "./cli-arguments.js";
+import { flag, type Flags, type SectionArgument } from "./cli-arguments.js";
 import type { CommandDefinition } from "./cli-command.js";
 import type { FileSystem } from "./fs.js";
 import { listRecords, type RecordEntry, type RecordType } from "./records.js";
 import { knowledgeTypes, recordTypes } from "./record-types.js";
 import { isCalendarDate, matchesRecord, recordBody, searchRecords, storyById, walkDependencies } from "./record-query.js";
+import { recordSections, recordSummary } from "./record-content.js";
 import { taskBlockers } from "./task.js";
 import { expandStoryId } from "./story-id.js";
 
 type RecordGroup = "knowledge" | "work";
 
-const recordFields = ["id", "title", "type", "status", "file", "body"] as const;
+const recordFields = ["id", "title", "type", "status", "file", "body", "summary"] as const;
 const metadataFields = [
-  "parent", "priority", "related", "source", "supersedes", "depends_on", "blocked_by", "blocked", "blocked_reason", "created_at", "accepted_at",
+  "parent", "priority", "related", "source", "supersedes", "depends_on", "blocked_by", "blocked", "blocked_reason", "deferred_reason", "created_at", "accepted_at",
 ];
 const filterFlags = [
   "type", "status", "parent", "related-to", "source", "supersedes",
@@ -42,7 +43,7 @@ function filterHelp(group: RecordGroup): string {
 const bodyHelp = "--body returns the Markdown body without YAML frontmatter.";
 
 function listExample(group: RecordGroup): string {
-  return group === "work" ? "agentctl work list --dependencies-of STORY-0001 --fields id,title,body"
+  return group === "work" ? "agentctl work list --dependencies-of STORY-0001 --fields id,title,summary"
     : "agentctl knowledge list --type note --source STORY-0001";
 }
 
@@ -54,7 +55,8 @@ function searchExample(group: RecordGroup): string {
 export function recordLookupDetails(group: RecordGroup): string {
   return [
     filterHelp(group),
-    "Search also supports the excerpt field and defaults to 10 results. Lists can use --limit.",
+    "Use --fields id,title,summary for bounded discovery before reading full bodies.",
+    "Search also supports the query-specific excerpt field and defaults to 10 results. Lists can use --limit.",
     "List/search JSON always contains results; total and hasMore appear only when a limit applies.",
     "Show accepts one or more IDs; JSON is keyed by canonical record ID.",
     bodyHelp,
@@ -117,6 +119,7 @@ function projectFields(record: RecordEntry, fields: readonly string[], excerpt?:
   const values = { id: record.id, title: record.title, status: record.status, type: record.type, file: record.file, excerpt };
   return Object.fromEntries(fields.map((field) => {
     if (field === "body") return [field, recordBody(record)];
+    if (field === "summary") return [field, recordSummary(record)];
     const value = Object.hasOwn(values, field) ? values[field as keyof typeof values] : record.metadata[field];
     return [field, value ?? null];
   }));
@@ -236,13 +239,29 @@ function fullRecord(record: RecordEntry): Record<string, unknown> {
 }
 
 function readShow(
-  fs: FileSystem, root: string, group: RecordGroup, args: string[], flags: Flags, usage: string,
+  fs: FileSystem, root: string, group: RecordGroup, args: string[], flags: Flags, sections: SectionArgument[], usage: string,
 ): unknown {
   if (!args.length) throw new Error(`Usage: ${usage}`);
   validateFlags(flags, ["body", "fields"]);
   const fields = selectedFields(flag(flags, "fields"), false);
-  if (flags.body && fields) throw new Error("Use either --body or --fields, not both.");
+  const names = [...new Set(sections.flatMap(({ flag, value }) => {
+    if (flag !== "section" || !value) throw new Error("Use --section NAME[,NAME...] for retrieval.");
+    const keys = value.split(",").map((name) => name.trim());
+    if (keys.some((name) => !/^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u.test(name) || name !== name.toLowerCase())) {
+      throw new Error("Use lowercase section names such as outcome,acceptance-criteria.");
+    }
+    return keys;
+  }))];
+  if (Number(Boolean(flags.body)) + Number(Boolean(fields)) + Number(Boolean(names.length)) > 1) {
+    throw new Error("Use only one of --body, --fields or --section.");
+  }
   const records = resolveShowRecords(fs, root, group, args);
+  if (names.length) {
+    const rows = records.map((record) => [record.id, recordSections(record, names)] as const);
+    if (flags.json) return Object.fromEntries(rows);
+    return rows.map(([id, values]) => `<!-- ${id} -->\n` + Object.entries(values)
+      .map(([name, value]) => `## ${name}\n\n${value ?? "(section not found)"}`).join("\n\n")).join("\n\n---\n\n");
+  }
   if (flags.json) {
     return Object.fromEntries(records.map((record) => [
       record.id, fields ? projectFields(record, fields) : flags.body ? recordBody(record) : fullRecord(record),
@@ -287,16 +306,19 @@ export function recordLookupCommands(group: RecordGroup): CommandDefinition[] {
     {
       name: "show",
       summary: "Read one or more records by stable ID.",
-      syntax: "ID [ID ...] [--body | --fields LIST] [--json]",
+      syntax: "ID [ID ...] [--body | --fields LIST | --section LIST] [--json]",
+      acceptsSections: true,
       details: [
         bodyHelp,
         "--fields selects comma-separated names: " + [...recordFields, ...metadataFields].join(", ") + ".",
-        "Use either --body or --fields. JSON is keyed by canonical record ID, even for one record.",
+        "Use only one of --body, --fields or --section. JSON is keyed by canonical record ID, even for one record.",
+        "--section NAME[,NAME...] reads only selected level-two Markdown sections by lowercase slug; absent sections are null.",
+        "Use --fields summary for a bounded authored summary or deterministic extract (up to 400 characters).",
         "Field projections always return objects; absent fields are null.",
         group === "work" ? "Accepts canonical or numeric story IDs." : "Accepts canonical knowledge record IDs.",
       ].join("\n"),
-      run({ fs, root, args, flags, emit, usage }) {
-        emit(readShow(fs, root, group, args, flags, usage));
+      run({ fs, root, args, flags, sections, emit, usage }) {
+        emit(readShow(fs, root, group, args, flags, sections, usage));
         return 0;
       },
     },

@@ -133,6 +133,27 @@ describe("section-based record creation", () => {
 });
 
 describe("document linting", () => {
+  it("validates authored summaries and deferral reasons, while allowing legacy deferred stories to resume", () => {
+    const { fs, call } = repository();
+    const prd = addRecord(fs, "/repo", { type: "prd", title: "Product" });
+    const story = addRecord(fs, "/repo", { type: "story", title: "Deferred", parent: prd.id,
+      status: "deferred", deferredReason: "Await dependencies", summary: "A compact summary" });
+    const original = fs.readFileSync(story.file, "utf8");
+    expect(call(["docs", "lint"]).code).toBe(0);
+    expect(JSON.parse(call(["work", "list", "--status", "deferred", "--fields", "id,summary,deferred_reason", "--json"]).output))
+      .toEqual({ results: [{ id: story.id, summary: "A compact summary", deferred_reason: "Await dependencies" }] });
+
+    fs.writeFileSync(story.file, original.replace("deferred_reason: Await dependencies\n", ""));
+    expect(call(["docs", "lint"]).output).toContain("Deferred stories require a non-empty deferred_reason.");
+    expect(call(["task", "resume", story.id]).code).toBe(0);
+    expect(call(["docs", "lint"]).code).toBe(0);
+
+    fs.writeFileSync(story.file, original.replace("status: deferred", "status: pending"));
+    expect(call(["docs", "lint"]).output).toContain("deferred_reason is only valid for deferred stories.");
+    fs.writeFileSync(story.file, original.replace("summary: A compact summary", "summary: " + "x".repeat(401)));
+    expect(call(["docs", "lint"]).output).toContain("Summary must be non-empty text of at most 400 characters.");
+  });
+
   it("resolves workflow IDs and includes them as task context references", () => {
     const { fs, call } = repository();
     fs.mkdirSync("/repo/workflows");

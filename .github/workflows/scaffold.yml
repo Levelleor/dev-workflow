@@ -46,6 +46,10 @@ jobs:
           (cd "$tmp" && node "$cli" work show 1 2 --fields status --json > "$tmp/story-batch.json")
           node -e 'const d=require(process.argv[1]); if (Object.keys(d).length !== 2 || d["STORY-0001"].status !== "pending" || d["STORY-0002"].status !== "in-progress") process.exit(1)' "$tmp/story-batch.json"
           (cd "$tmp" && node "$cli" work list --fields id --json > "$tmp/story-list.json")
+          (cd "$tmp" && node "$cli" work show 1 2 --fields summary --json > "$tmp/story-summaries.json")
+          node -e 'const d=require(process.argv[1]); if (Object.keys(d).length !== 2 || d["STORY-0001"].summary !== null) process.exit(1)' "$tmp/story-summaries.json"
+          (cd "$tmp" && node "$cli" work show 1 2 --section outcome --json > "$tmp/story-sections.json")
+          node -e 'const d=require(process.argv[1]); if (d["STORY-0001"].outcome !== "" || d["STORY-0002"].outcome !== "") process.exit(1)' "$tmp/story-sections.json"
           node -e 'const d=require(process.argv[1]); if (Object.keys(d).join() !== "results" || d.results.length !== 2) process.exit(1)' "$tmp/story-list.json"
           (cd "$tmp" && node "$cli" task getcontext STORY-0002 > "$tmp/resumed-prompt.md")
           grep -q "Explicitly selected" "$tmp/resumed-prompt.md"

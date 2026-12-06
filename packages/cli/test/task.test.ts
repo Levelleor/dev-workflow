@@ -328,7 +328,7 @@ it("rejects a stale completion when the same story is deferred, resumed and re-c
   expect(claimTask(fs, "/repo", story.id).ok).toBe(true);
   const baseline = fs.readFileSync("/repo/.agentctl/runtime/task-claim.json", "utf8");
   const result = completeTask(fs, "/repo", story.id, () => {
-    deferTask(fs, "/repo", story.id);
+    deferTask(fs, "/repo", story.id, "Reclaim test");
     resumeTask(fs, "/repo", story.id);
     expect(claimTask(fs, "/repo", story.id).ok).toBe(true);
     expect(fs.readFileSync("/repo/.agentctl/runtime/task-claim.json", "utf8")).not.toBe(baseline);

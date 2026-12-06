@@ -6,11 +6,17 @@ import { addRecord, storyInitialStatuses, type RecordEntry, type StoryInitialSta
 import { expandStoryId } from "./story-id.js";
 import { knowledgeAddTypes, recordTypes, type RecordType } from "./record-types.js";
 
-const sectionOptions = "\n       [--section NAME=TEXT] [--section-file NAME=PATH|-] [--json]";
+const sectionOptions = "\n       [--summary TEXT] [--section NAME=TEXT] [--section-file NAME=PATH|-] [--json]";
 const knowledgeTypesOption = `--type ${knowledgeAddTypes.join("|")}`;
 
 function creationReceipt({ id, status, file }: RecordEntry): Pick<RecordEntry, "id" | "status" | "file"> {
   return { id, status, file };
+}
+
+function textOption(flags: Parameters<typeof flag>[0], name: string): string | undefined {
+  const value = flag(flags, name);
+  if (Object.hasOwn(flags, name) && !value?.trim()) throw new Error(`--${name} requires non-empty text.`);
+  return value;
 }
 
 function storyIdList(flags: Parameters<typeof idList>[0], name: string): string[] | undefined {
@@ -44,13 +50,14 @@ function recordCreationDetails(kind: "work" | "knowledge" | "capture", type?: st
     ...(kind === "knowledge" ? [
       "Use --related with existing record IDs. Add --type adr to this help command to show only ADR section names.",
     ] : []),
+    "--summary TEXT provides an optional discovery summary (up to 400 characters).",
     "--section NAME=TEXT inserts inline Markdown. Quote the entire NAME=TEXT argument.",
     "--section-file NAME=PATH reads Markdown from a file relative to the current directory.",
     "--section-file NAME=- reads one section from stdin, for example with the quoted heredoc below.",
     "Repeat these options for different sections. Omitted sections start empty.",
     "Use Markdown lists, quotes, code fences, links, and headings of level three or deeper inside sections.",
     "Resolve links from the generated record's directory. See the returned path or use show ID --body to read it.",
-    ...(kind === "work" ? ["--depends-on and --blocked-by accept numeric story IDs.", "New stories default to pending. Use --status deferred to record work for later, or --status proposed to await approval.", "Use agentctl task notes add for the managed Notes section."] : []),
+    ...(kind === "work" ? ["--depends-on and --blocked-by accept numeric story IDs.", "New stories default to pending. Use --status deferred --reason TEXT to record work for later, or --status proposed to await approval.", "Use agentctl task notes add for the managed Notes section."] : []),
     "",
     "Available sections by type and output directory",
     ...types.map((name) => `  ${name} (${recordTypes[name].directory}/)  ${Object.keys(recordTypes[name].sections).join(", ")}`),
@@ -96,7 +103,7 @@ function readSections(
 export const workAddCommand: CommandDefinition = {
   name: "add",
   summary: "Create a story under a product requirement.",
-  syntax: "--title TEXT --parent PRD-ID [--depends-on ID[,ID...]] [--blocked-by ID[,ID...]] [--status pending|ready|proposed|deferred]" + sectionOptions,
+  syntax: "--title TEXT --parent PRD-ID [--depends-on ID[,ID...]] [--blocked-by ID[,ID...]] [--status pending|ready|proposed|deferred] [--reason TEXT]" + sectionOptions,
   details: () => recordCreationDetails("work"),
   acceptsSections: true,
   run({ args, flags, sections, fs, root, cwd, stdin, json, emit, usage }) {
@@ -107,7 +114,7 @@ export const workAddCommand: CommandDefinition = {
     }
     const record = addRecord(fs, root, {
       type: "story", status: status as StoryInitialStatus | undefined, title: requireArg(flag(flags, "title"), usage),
-      parent: flag(flags, "parent"),
+      parent: flag(flags, "parent"), summary: textOption(flags, "summary"), deferredReason: textOption(flags, "reason"),
       dependsOn: storyIdList(flags, "depends-on"), blockedBy: storyIdList(flags, "blocked-by"),
       sections: readSections("story", sections, fs, cwd, stdin),
     });
@@ -128,7 +135,7 @@ export const knowledgeAddCommand: CommandDefinition = {
     if (!type) throw new Error(`Use ${knowledgeTypesOption}.`);
     const title = requireArg(flag(flags, "title"), usage);
     const record = addRecord(fs, root, {
-      type, title, related: idList(flags, "related"),
+      type, title, related: idList(flags, "related"), summary: textOption(flags, "summary"),
       sections: readSections(type, sections, fs, cwd, stdin),
     });
     emit(json ? creationReceipt(record) : `Created ${record.id}: ${record.file}`);
@@ -145,7 +152,7 @@ export const knowledgeCaptureCommand: CommandDefinition = {
   run({ args, flags, sections, fs, root, cwd, stdin, json, emit, usage }) {
     if (args.length > 1) throw new Error("Unexpected argument. See 'agentctl knowledge capture -h'.");
     const record = addRecord(fs, root, {
-      type: "note", title: requireArg(args[0], usage), source: flag(flags, "source"),
+      type: "note", title: requireArg(args[0], usage), source: flag(flags, "source"), summary: textOption(flags, "summary"),
       sections: readSections("note", sections, fs, cwd, stdin),
     });
     emit(json ? creationReceipt(record) : `Captured ${record.id}: ${record.file}`);

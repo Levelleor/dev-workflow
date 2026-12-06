@@ -96,7 +96,7 @@ export function runCli(argv: string[], options: CliOptions = {}): number {
       return 0;
     }
     if (sections.length && !command.acceptsSections && command !== helpCommand && command !== versionCommand) {
-      throw new Error(`Unknown option: --${sections[0].flag}. Section input is available on record creation commands.`);
+      throw new Error(`Unknown option: --${sections[0].flag}. Section input is available on record creation and show commands.`);
     }
 
     const root = command.standalone ? cwd : findProjectRoot(fs, cwd);
