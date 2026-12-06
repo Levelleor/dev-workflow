@@ -37,7 +37,8 @@ function sectionsOf(body: string) {
     const boundary = nodes.slice(i + 1).find((next) => next.type === "heading" && next.depth <= 2);
     sections.push({
       key: sectionKey(toString(node, { includeHtml: false })),
-      content: body.slice(node.position!.end.offset!, boundary?.position?.start.offset ?? body.length).trim(),
+      content: body.slice(node.position!.end.offset!, boundary?.position?.start.offset ?? body.length)
+        .replace(/^(?:[ \t]*\r?\n)+|(?:\r?\n[ \t]*)+$/g, ""),
     });
   }
   return sections;
@@ -57,7 +58,11 @@ function meaningfulText(body: string): string {
   const node = parseMarkdown(body).children.find((node) =>
     (node.type === "paragraph" || node.type === "list" || node.type === "blockquote")
     && compact(toString(node, { includeHtml: false })));
-  return node ? compact(toString(node, { includeHtml: false })) : "";
+  if (!node) return "";
+  // Separate block/list items without adding spaces inside inline Markdown formatting.
+  return compact(node.type === "list" || node.type === "blockquote"
+    ? node.children.map((child) => toString(child, { includeHtml: false })).join(" ")
+    : toString(node, { includeHtml: false }));
 }
 
 /** An authored summary or deterministic extract; never substitute a search hit or call a model. */

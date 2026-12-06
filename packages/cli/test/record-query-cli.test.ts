@@ -461,6 +461,10 @@ describe("record lookup commands", () => {
     expect(call("work", "show", "1", "--section", "outcome", "--body", "--json").code).toBe(1);
     expect(call("work", "show", "1", "--section-file", "outcome=file", "--json").code).toBe(1);
     expect(call("work", "show", "1", "--section", "outcome", "--fields", "summary", "--json").code).toBe(1);
+    record("adr", "ADR-0001", "Indented code", "## Decision\n\n    const x = 1;\n\n## Context\n\nExtra.");
+    expect(json("knowledge", "show", "ADR-0001", "--section", "decision", "--section", "context")).toEqual({
+      "ADR-0001": { decision: "    const x = 1;", context: "Extra." },
+    });
     record("story", "STORY-0003", "Duplicate", "## Outcome\n\nFirst.\n\n## Outcome\n\nSecond.");
     expect(call("work", "show", "1", "3", "--section", "outcome", "--json")).toMatchObject({ code: 1, output: "", error: expect.stringContaining("Ambiguous section") });
   });
