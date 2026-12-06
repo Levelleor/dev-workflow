@@ -1,4 +1,5 @@
 import type { RecordEntry } from "./records.js";
+import { parseRegexQuery, regexHits, type RegexSpan } from "./record-regex.js";
 import { taskDependencyIds, taskPriority } from "./task.js";
 
 export type RecordFilters = {
@@ -89,6 +90,91 @@ export function recordBody(record: RecordEntry): string {
 
 type SearchResult = { record: RecordEntry; score: number; excerpt: string };
 
+type LiteralQuery = { terms: string[]; phrase: string };
+function literalQuery(query: string): LiteralQuery {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) throw new Error("Search text must not be empty.");
+  return { terms: [...new Set(normalized.split(/\s+/))], phrase: normalized.replace(/\s+/g, " ") };
+}
+
+function discoveryBody(record: RecordEntry): string {
+  return recordBody(record).replace(/^#[ \t]+[^\r\n]*(?:\r?\n|$)/, "");
+}
+
+/** Window around the match; ellipses count towards the Unicode character limit. */
+function boundedPassage(text: string, offset: number, width: number): string {
+  const chars = Array.from(text);
+  if (chars.length <= width) return text;
+  const index = Array.from(text.slice(0, offset)).length;
+  const start = Math.max(0, Math.min(index - 36, chars.length - width + 1));
+  const available = width - (start > 0 ? 1 : 0);
+  const end = Math.min(chars.length, start + available);
+  const truncated = end < chars.length;
+  return (start ? "…" : "") + chars.slice(start, truncated ? end - 1 : end).join("") + (truncated ? "…" : "");
+}
+
+function spanPassage(body: string, span: RegexSpan, width: number): string {
+  const start = span.index === 0 ? 0 : body.lastIndexOf("\n", span.index - 1) + 1;
+  const end = body.indexOf("\n", Math.max(span.index, span.index + span.length - 1));
+  const text = body.slice(start, end === -1 ? body.length : end).replace(/\r$/, "");
+  return boundedPassage(text, span.index - start, width);
+}
+
+function regexRecords(records: readonly RecordEntry[], query: NonNullable<ReturnType<typeof parseRegexQuery>>): SearchResult[] {
+  const inputs = records.map((record) => ({ id: record.id, title: record.title, body: discoveryBody(record) }));
+  const hits = regexHits(query, inputs, false);
+  const results: SearchResult[] = [];
+  for (let i = 0; i < records.length; i++) {
+    const hit = hits[i];
+    const bodyHit = hit.body[0];
+    if (!hit.id && !hit.title && !bodyHit) continue;
+    const score = (hit.id ? hit.id.length === inputs[i].id.length ? 100 : 4 : 0)
+      + (hit.title ? 24 : 0) + (bodyHit ? 8 : 0);
+    results.push({ record: records[i], score, excerpt: bodyHit ? spanPassage(inputs[i].body, bodyHit, 160) : "" });
+  }
+  return results.sort((left, right) => right.score - left.score || left.record.id.localeCompare(right.record.id));
+}
+
+export type Passage = { record: RecordEntry; line: number; match: string };
+
+/** Body-only matching, ordered by canonical ID then original file line. */
+export function searchPassages(
+  records: readonly RecordEntry[], query: string, bodyLine: (record: RecordEntry) => number,
+): Passage[] {
+  const regex = parseRegexQuery(query);
+  const literal = regex ? undefined : literalQuery(query);
+  const hits = regex ? regexHits(regex, records.map(({ id, title, body }) => ({ id, title, body })), true) : undefined;
+  const results: Passage[] = [];
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i];
+    const body = record.body;
+    const firstLine = bodyLine(record);
+    if (hits) {
+      let offset = 0;
+      let line = firstLine;
+      for (const span of hits[i].body) {
+        let newline: number;
+        while ((newline = body.indexOf("\n", offset)) !== -1 && newline < span.index) {
+          offset = newline + 1;
+          line++;
+        }
+        results.push({ record, line, match: spanPassage(body, span, 240) });
+      }
+    } else {
+      const lines = body.split("\n");
+      if (lines.at(-1) === "") lines.pop();
+      for (let index = 0; index < lines.length; index++) {
+        const text = lines[index].replace(/\r$/, "");
+        const normalized = text.toLowerCase();
+        const starts = literal!.terms.map((term) => normalized.indexOf(term));
+        if (starts.some((start) => start < 0)) continue;
+        results.push({ record, line: firstLine + index, match: boundedPassage(text, Math.min(...starts), 240) });
+      }
+    }
+  }
+  return results;
+}
+
 function excerptOf(text: string, terms: readonly string[]): string {
   let bestLine = "";
   let bestCount = 0;
@@ -110,16 +196,15 @@ function excerptOf(text: string, terms: readonly string[]): string {
 }
 
 export function searchRecords(records: readonly RecordEntry[], query: string): SearchResult[] {
-  const normalized = query.trim().toLowerCase();
-  if (!normalized) throw new Error("Search text must not be empty.");
-  const terms = [...new Set(normalized.split(/\s+/))];
-  const phrase = normalized.replace(/\s+/g, " ");
+  const regex = parseRegexQuery(query);
+  if (regex) return regexRecords(records, regex);
+  const { terms, phrase } = literalQuery(query);
   const matches: SearchResult[] = [];
 
   for (const record of records) {
     const id = record.id.toLowerCase();
     const title = record.title.toLowerCase();
-    const body = recordBody(record).replace(/^#[ \t]+[^\r\n]*(?:\r?\n|$)/, "");
+    const body = discoveryBody(record);
     const text = body.toLowerCase();
     if (!terms.every((term) => id.includes(term) || title.includes(term) || text.includes(term))) continue;
 

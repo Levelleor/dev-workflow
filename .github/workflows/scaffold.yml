@@ -46,6 +46,10 @@ jobs:
           (cd "$tmp" && node "$cli" work show 1 2 --fields status --json > "$tmp/story-batch.json")
           node -e 'const d=require(process.argv[1]); if (Object.keys(d).length !== 2 || d["STORY-0001"].status !== "pending" || d["STORY-0002"].status !== "in-progress") process.exit(1)' "$tmp/story-batch.json"
           (cd "$tmp" && node "$cli" work list --fields id --json > "$tmp/story-list.json")
+          (cd "$tmp" && node "$cli" work search '/Smoke|Explicitly/i' --ids 1,2 --group-by none --json > "$tmp/search-passages.json")
+          node -e 'const d=require(process.argv[1]); if (Object.keys(d).join() !== "results" || d.results.length !== 2 || d.results[0].id !== "STORY-0001" || !d.results[1].match.includes("Explicitly selected")) process.exit(1)' "$tmp/search-passages.json"
+          (cd "$tmp" && node "$cli" work search '/Smoke|Explicitly/i' --ids 1,2 --group-by id --limit 1 --json > "$tmp/search-grouped.json")
+          node -e 'const d=require(process.argv[1]); if (d.total !== 2 || d.hasMore !== true || d.results.length !== 1 || d.results[0].matches.length !== 1) process.exit(1)' "$tmp/search-grouped.json"
           (cd "$tmp" && node "$cli" work show 1 2 --fields summary --json > "$tmp/story-summaries.json")
           node -e 'const d=require(process.argv[1]); if (Object.keys(d).length !== 2 || d["STORY-0001"].summary !== null) process.exit(1)' "$tmp/story-summaries.json"
           (cd "$tmp" && node "$cli" work show 1 2 --section outcome --json > "$tmp/story-sections.json")

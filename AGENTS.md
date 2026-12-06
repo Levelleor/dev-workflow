@@ -14,8 +14,8 @@ This repository builds `agentctl` and uses it for its own planning. Pi loads thi
 ## Working conventions
 
 - Access durable planning and knowledge via `agentctl work`, `agentctl knowledge` and `agentctl task`.
-- Create records with `agentctl work add -h`, `agentctl knowledge add -h`, or `agentctl knowledge capture -h` for section names and examples. Use `agentctl docs lint` after editing docs directly.
-- Find records with `agentctl knowledge search "topic"` or `agentctl work search "topic"`. Discover with `list --fields id,title,status,summary --json`, or `search "topic" --fields id,summary,excerpt --json`. Inspect shortlisted records with `show ID --fields title,summary --json` or `show ID --section outcome,acceptance-criteria --json` (story sections). Read full bodies only when needed with `show ID --body`; use full `task getcontext` for the claimed assignment. Use `agentctl knowledge --help` or `agentctl work --help` for filters and dependency lookup.
+- Create records with `agentctl work add -h`, `agentctl knowledge add -h`, or `agentctl knowledge capture -h` for section names and examples. Provide `--summary` when creating records to describe their purpose and scope. Use `agentctl docs lint` after editing docs directly.
+- Find records with `agentctl knowledge search "topic"` or `agentctl work search "topic"`. Discover with `list --fields id,title,status,summary --json` or `search "topic" --fields id,summary,excerpt --limit 10 --json`. Investigate shortlisted records with `search "topic" --ids ID,ID --group-by none --limit 20 --json` (or use a native regex such as `'/token|usage/i'`). Use known sections or full bodies only when necessary; use full `task getcontext` for the claimed assignment. Use `agentctl knowledge --help` or `agentctl work --help` for filters and dependency lookup.
 - Do not silently rewrite requirements, accepted decisions or trusted check policy.
 - Maintain stable record IDs and links; record design uncertainty explicitly.
 - Never commit secrets, transcripts or `.agentctl/runtime/`.
