@@ -61,7 +61,6 @@ describe("record lookup commands", () => {
     record("adr", "ADR-0004", "Partial match", "Task context", { status: "accepted" });
     const search = json("knowledge", "search", "TASK claims", "--type", "adr", "--status", "accepted");
     expect(search).toEqual({
-      total: 2, hasMore: false,
       results: [
         { id: "ADR-0002", title: "Task claims", status: "accepted", type: "adr", excerpt: "" },
         { id: "ADR-0001", title: "Repository workflow", status: "accepted", type: "adr", excerpt: expect.stringContaining("Task claims change story state.") },
@@ -75,20 +74,159 @@ describe("record lookup commands", () => {
     expect(call("knowledge", "search", "ADR-0004", "--fields", "excerpt").output).toBe("-");
   });
 
-  it("bounds search by default and reports how many records were omitted", () => {
+  it("returns unlimited search results and only paginates on explicit limits", () => {
     const { record, call, json } = repository();
     for (let index = 1; index <= 12; index++) {
       record("note", `NOTE-${String(index).padStart(4, "0")}`, "Workflow note", "An observation.");
     }
     const search = json("knowledge", "search", "workflow");
-    expect(search.results).toHaveLength(10);
-    expect(search).toMatchObject({ total: 12, hasMore: true });
+    expect(search.results).toHaveLength(12);
+    expect(Object.keys(search)).toEqual(["results"]);
+    expect(json("knowledge", "search", "workflow", "--limit", "10")).toMatchObject({ total: 12, hasMore: true });
     expect(search.results[0].id).toBe("NOTE-0001");
     const list = json("knowledge", "list", "--limit=1", "--fields", "id,title");
     expect(list).toEqual({ results: [{ id: "NOTE-0001", title: "Workflow note" }], total: 12, hasMore: true });
     expect(call("knowledge", "search", "workflow", "--limit", "2").output)
       .toContain("Showing 2 of 12 matches.");
     expect(call("knowledge", "search", "no results").output).toBe("No matches.");
+  });
+
+  it("supports native slash-delimited regex and preserves ordinary literal discovery", () => {
+    const { record, json, call } = repository();
+    record("story", "STORY-0001", "Token counters", "Record usage.\n\nRead config.json.");
+    record("story", "STORY-0002", "Estimate", "token only.\n\nRead configXjson.");
+    record("story", "STORY-0003", "Other", "TOKEN USAGE");
+    const ids = (...args: string[]) => json("work", "search", ...args, "--fields", "id").results.map(({ id }: { id: string }) => id);
+    expect(ids("token usage")).toEqual(["STORY-0003", "STORY-0001"]);
+    expect(ids("config.json")).toEqual(["STORY-0001"]);
+    expect(ids("/token|usage/i")).toEqual(["STORY-0001", "STORY-0002", "STORY-0003"]);
+    expect(ids("/TOKEN/")).toEqual(["STORY-0003"]);
+    expect(ids("/token/")).toEqual(["STORY-0002"]);
+    expect(ids("/^STORY-0002$/")).toEqual(["STORY-0002"]);
+    expect(ids("/(?=.*token)(?=.*usage)/is")).toEqual(["STORY-0003"]);
+    record("story", "STORY-0004", "Path", "See src/usage.ts.");
+    expect(ids("/src\\/usage\\.ts/")).toEqual(["STORY-0004"]);
+    for (const query of ["/[/i", "/token/ii", "/token/z", "/token"]) {
+      expect(call("work", "search", query, "--json")).toMatchObject({ code: 1, output: "", error: expect.stringMatching(/regular expression/i) });
+    }
+  });
+
+  it("scopes discovery and passages to validated canonical IDs before applying filters", () => {
+    const { fs, record, json, call } = repository();
+    record("story", "STORY-0043", "One", "token usage", { status: "pending" });
+    record("story", "STORY-0049", "Two", "token usage", { status: "implemented", depends_on: ["STORY-0043"] });
+    record("story", "STORY-0050", "Three", "token usage", { depends_on: ["STORY-0049"] });
+    record("prd", "PRD-0021", "Product", "token usage");
+    record("adr", "ADR-0001", "Decision", "token usage");
+    expect(json("work", "search", "token usage", "--ids", "49,43,STORY-0043,0049", "--fields", "id"))
+      .toEqual({ results: [{ id: "STORY-0043" }, { id: "STORY-0049" }] });
+    expect(json("work", "search", "token", "--ids", "43,49", "--status", "implemented", "--fields", "id"))
+      .toEqual({ results: [{ id: "STORY-0049" }] });
+    expect(json("work", "search", "token", "--ids", "50", "--depends-on", "43", "--transitive", "--fields", "id"))
+      .toEqual({ results: [{ id: "STORY-0050" }] });
+    expect(json("knowledge", "search", "/token|usage/i", "--ids", "PRD-0021,ADR-0001", "--type", "prd", "--group-by", "none", "--fields", "id,match"))
+      .toEqual({ results: [{ id: "PRD-0021", match: "token usage" }] });
+    for (const [group, ids] of [["work", "43,9999"], ["work", "43,PRD-0021"], ["work", "43,"], ["work", "43,1.5"],
+      ["knowledge", "PRD-0021,43"], ["knowledge", "PRD-0021,STORY-0043"], ["knowledge", "PRD-9999"]]) {
+      expect(call(group, "search", "nonexistent", "--ids", ids, "--status", "unknown", "--json"))
+        .toMatchObject({ code: 1, output: "", error: expect.any(String) });
+    }
+    const path = "/repo/docs/work/items/STORY-0043.md";
+    fs.writeFileSync("/repo/docs/work/items/STORY-0043-copy.md", fs.readFileSync(path, "utf8"));
+    expect(call("work", "search", "token", "--ids", "43,49", "--json"))
+      .toMatchObject({ code: 1, output: "", error: expect.stringContaining("Multiple records use the ID STORY-0043") });
+  });
+
+  it("returns line-centric results, groups only after applying the passage limit, and supports projections", () => {
+    const { fs, record, json, call } = repository();
+    record("story", "STORY-0043", "First", "Measure actual token usage.\nNo matching text.\nReplace estimated token counts.\nusage usage.");
+    record("story", "STORY-0049", "Second", "Token consumption.\nAnother token usage.");
+    record("story", "STORY-0050", "Outside scope", "token");
+    const args = ["work", "search", "/token|usage|estimate/i", "--ids", "49,43"];
+    const rows = [
+      { id: "STORY-0043", line: 9, match: "Measure actual token usage." },
+      { id: "STORY-0043", line: 11, match: "Replace estimated token counts." },
+      { id: "STORY-0043", line: 12, match: "usage usage." },
+      { id: "STORY-0049", line: 9, match: "Token consumption." },
+      { id: "STORY-0049", line: 10, match: "Another token usage." },
+    ];
+    expect(json(...args, "--group-by", "none")).toEqual({ results: rows });
+    for (const row of rows) {
+      const raw = fs.readFileSync("/repo/docs/work/items/" + row.id + ".md", "utf8");
+      expect(raw.split("\n")[row.line - 1]).toBe(row.match);
+    }
+    expect(json(...args, "--group-by", "none", "--limit", "2")).toEqual({ results: rows.slice(0, 2), total: 5, hasMore: true });
+    expect(json(...args, "--group-by", "id", "--limit", "4")).toEqual({
+      results: [
+        { id: "STORY-0043", matches: rows.slice(0, 3).map(({ line, match }) => ({ line, match })) },
+        { id: "STORY-0049", matches: [{ line: 9, match: "Token consumption." }] },
+      ],
+      total: 5, hasMore: true,
+    });
+    expect(json(...args, "--group-by", "id")).toEqual({
+      results: [
+        { id: "STORY-0043", matches: rows.slice(0, 3).map(({ line, match }) => ({ line, match })) },
+        { id: "STORY-0049", matches: rows.slice(3).map(({ line, match }) => ({ line, match })) },
+      ],
+    });
+    expect(json(...args, "--group-by", "none", "--fields", "id,line", "--limit", "10"))
+      .toEqual({ results: rows.map(({ id, line }) => ({ id, line })), total: 5, hasMore: false });
+    expect(json(...args, "--group-by", "id", "--fields", "id,title", "--limit", "1"))
+      .toEqual({ results: [{ id: "STORY-0043", title: "First" }], total: 5, hasMore: true });
+    expect(call(...args, "--group-by", "none", "--limit", "1").output).toBe(
+      "STORY-0043\t9\tMeasure actual token usage.\nShowing 1 of 5 matches. Increase --limit for more.");
+    expect(call(...args, "--group-by", "id", "--limit", "1").output).toBe(
+      "STORY-0043\n  9: Measure actual token usage.\nShowing 1 of 5 matches. Increase --limit for more.");
+    expect(json("work", "search", "token usage", "--ids", "43,49", "--group-by", "none"))
+      .toEqual({ results: [rows[0], rows[4]] });
+    expect(json("work", "search", "STORY-0043", "--group-by", "none")).toEqual({ results: [] });
+    expect(json("work", "search", "missing", "--group-by", "id", "--limit", "5")).toEqual({ results: [], total: 0, hasMore: false });
+    expect(json("work", "search", "missing", "--group-by", "none")).toEqual({ results: [] });
+  });
+
+  it("handles CRLF, multiline regex, case flags, sticky and global flags, zero-width hits and bounded passages", () => {
+    const { fs, record, json } = repository();
+    const long = "a".repeat(350) + "TOKEN" + "😀".repeat(350);
+    record("story", "STORY-0001", "Title", "## Arbitrary heading\nTOKEN usage\nestimate\n" + long);
+    const path = "/repo/docs/work/items/STORY-0001.md";
+    const raw = fs.readFileSync(path, "utf8");
+    fs.writeFileSync(path, raw.replaceAll("\n", "\r\n"));
+    const search = (query: string) => json("work", "search", query, "--group-by", "none").results;
+    expect(search("/^## Arbitrary/m")).toEqual([{ id: "STORY-0001", line: 9, match: "## Arbitrary heading" }]);
+    expect(search("/usage\\r?\\nestimate/")).toEqual([{ id: "STORY-0001", line: 10, match: "TOKEN usage\r\nestimate" }]);
+    expect(search("/TOKEN/g")).toHaveLength(2);
+    expect(search("/TOKEN/i")).toHaveLength(2);
+    expect(search("/token/")).toEqual([]);
+    expect(search("/TOKEN/y")).toEqual([]);
+    expect(search("/(?=TOKEN)/gu")).toHaveLength(2);
+    const passage = search("/TOKEN/")[1].match;
+    expect(Array.from(passage).length).toBeLessThanOrEqual(240);
+    expect(passage).toContain("TOKEN");
+    expect(passage).toMatch(/^….*…$/u);
+    expect(passage).not.toMatch(/[\uD800-\uDFFF]/u);
+  });
+
+  it("interrupts pathological native regex searches without emitting partial results", () => {
+    const { record, call } = repository();
+    record("story", "STORY-0001", "Safe", "a");
+    record("story", "STORY-0002", "Expensive", "a".repeat(100) + "!");
+    expect(call("work", "search", "/(a+)+$/", "--group-by", "none", "--json"))
+      .toMatchObject({ code: 1, output: "", error: expect.stringContaining("execution budget") });
+  }, 10_000);
+
+  it.each([
+    ["work", "search", "token", "--group-by", "title"],
+    ["work", "search", "token", "--group-by", "none", "--fields", "matches"],
+    ["work", "search", "token", "--group-by", "id", "--fields", "line"],
+    ["work", "search", "token", "--group-by", "none", "--fields", "body"],
+    ["work", "search", "token", "--fields", "line"],
+    ["work", "search", "token", "--ids"],
+    ["work", "list", "--ids", "1"],
+    ["knowledge", "list", "--group-by", "id"],
+    ["knowledge", "search", "token", "--group-by", "none", "--limit", "0"],
+  ])("rejects invalid search options %j", (...args) => {
+    const { call } = repository();
+    expect(call(...args, "--json")).toMatchObject({ code: 1, output: "", error: expect.any(String) });
   });
 
   it("combines relationship and date filters without requiring dates on legacy records", () => {
@@ -412,7 +550,8 @@ describe("record lookup commands", () => {
     for (const group of ["work", "knowledge"]) {
       expect(json(group, "list")).toEqual({ results: [] });
       expect(json(group, "list", "--limit", "1")).toEqual({ results: [], total: 0, hasMore: false });
-      expect(json(group, "search", "none")).toEqual({ results: [], total: 0, hasMore: false });
+      expect(json(group, "search", "none")).toEqual({ results: [] });
+      expect(json(group, "search", "none", "--limit", "1")).toEqual({ results: [], total: 0, hasMore: false });
     }
     record("story", "STORY-0001", "Cache");
     record("story", "STORY-0002", "Cache");
@@ -423,7 +562,8 @@ describe("record lookup commands", () => {
       expect(json(group, "list", "--fields", "id", "--limit", "1")).toEqual({
         results: results.slice(0, 1), total: results.length, hasMore: results.length > 1,
       });
-      expect(json(group, "search", "cache", "--fields", "id")).toEqual({ results, total: results.length, hasMore: false });
+      expect(json(group, "search", "cache", "--fields", "id")).toEqual({ results });
+      expect(json(group, "search", "cache", "--fields", "id", "--limit", "10")).toEqual({ results, total: results.length, hasMore: false });
       expect(json(group, "list", "--fields", "id,status")).toEqual({ results: ids.map((id) => ({ id, status: "pending" })) });
     }
   });

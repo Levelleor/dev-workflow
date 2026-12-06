@@ -1,9 +1,10 @@
-import { flag, type Flags, type SectionArgument } from "./cli-arguments.js";
+import { flag, idList, type Flags, type SectionArgument } from "./cli-arguments.js";
 import type { CommandDefinition } from "./cli-command.js";
 import type { FileSystem } from "./fs.js";
+import { readFrontmatter } from "./frontmatter.js";
 import { listRecords, type RecordEntry, type RecordType } from "./records.js";
 import { knowledgeTypes, recordTypes } from "./record-types.js";
-import { isCalendarDate, matchesRecord, recordBody, searchRecords, storyById, walkDependencies } from "./record-query.js";
+import { isCalendarDate, matchesRecord, recordBody, searchPassages, searchRecords, storyById, walkDependencies } from "./record-query.js";
 import { recordSections, recordSummary } from "./record-content.js";
 import { taskBlockers } from "./task.js";
 import { expandStoryId } from "./story-id.js";
@@ -56,7 +57,8 @@ export function recordLookupDetails(group: RecordGroup): string {
   return [
     filterHelp(group),
     "Use --fields id,title,summary for bounded discovery before reading full bodies.",
-    "Search also supports the query-specific excerpt field and defaults to 10 results. Lists can use --limit.",
+    "Search supports /pattern/flags, --ids ID[,ID...], --group-by none|id and the query-specific excerpt field.",
+    "Use an explicit --limit to bound discovery or matching passages; without it all matches are returned.",
     "List/search JSON always contains results; total and hasMore appear only when a limit applies.",
     "Show accepts one or more IDs; JSON is keyed by canonical record ID.",
     bodyHelp,
@@ -106,10 +108,12 @@ function listType(command: RecordGroup, value?: string): RecordType | undefined 
   return type;
 }
 
-function selectedFields(value: string | undefined, searching: boolean): string[] | undefined {
+function selectedFields(value: string | undefined, searching: boolean, grouping?: "none" | "id"): string[] | undefined {
   if (!value) return undefined;
   const fields = [...new Set(value.split(",").map((field) => field.trim()))];
-  const allowed = [...recordFields, ...metadataFields, ...(searching ? ["excerpt"] : [])];
+  const allowed = grouping ? [...recordFields.filter((field) => field !== "body"), ...metadataFields,
+    ...(grouping === "none" ? ["line", "match"] : ["matches"])]
+    : [...recordFields, ...metadataFields, ...(searching ? ["excerpt"] : [])];
   const invalid = fields.findIndex((field) => !allowed.includes(field));
   if (invalid >= 0) throw new Error(`Unknown result field: ${fields[invalid] || "(empty)"}`);
   return fields;
@@ -134,15 +138,61 @@ function renderFields(row: Record<string, unknown>): string {
   return [line, typeof body === "string" ? body.trimEnd() || "-" : ""].filter(Boolean).join("\n");
 }
 
+function envelope<T>(results: T[], total: number, limit: number | undefined) {
+  return limit === undefined ? { results } : { results, total, hasMore: total > limit };
+}
+
+/** Read the source offset from the same body snapshot, rather than counting normalized body lines. */
+function originalBodyLine(fs: FileSystem, record: RecordEntry): number {
+  const raw = fs.readFileSync(record.file, "utf8");
+  const front = readFrontmatter(raw);
+  if (!front || front.body !== record.body) throw new Error(`Record changed during search: ${record.id}. Retry the search.`);
+  return raw.slice(0, front.bodyStart).split("\n").length;
+}
+
+function readPassages(
+  fs: FileSystem, records: RecordEntry[], query: string, grouping: "none" | "id",
+  fields: string[] | undefined, limit: number | undefined, json: boolean,
+): unknown {
+  const matches = searchPassages(records, query, (record) => originalBodyLine(fs, record));
+  const selected = matches.slice(0, limit);
+  const project = (record: RecordEntry, keys: string[], extra: Record<string, unknown>) =>
+    Object.fromEntries(keys.map((key) => [key, Object.hasOwn(extra, key) ? extra[key] : projectFields(record, [key])[key]]));
+  let rows: Record<string, unknown>[];
+  if (grouping === "none") {
+    rows = selected.map(({ record, line, match }) => project(record, fields ?? ["id", "line", "match"], { line, match }));
+  } else {
+    const groups = new Map<string, { record: RecordEntry; matches: { line: number; match: string }[] }>();
+    for (const { record, line, match } of selected) {
+      const existing = groups.get(record.id);
+      if (existing) existing.matches.push({ line, match });
+      else groups.set(record.id, { record, matches: [{ line, match }] });
+    }
+    rows = [...groups.values()].map(({ record, matches }) => project(record, fields ?? ["id", "matches"], { matches }));
+  }
+  if (json) return envelope(rows, matches.length, limit);
+  const lines = rows.map(({ matches, ...row }) => {
+    const heading = Object.keys(row).length ? renderFields(row) : "";
+    const passages = Array.isArray(matches) ? matches.map(({ line, match }) => `  ${line}: ${match}`) : [];
+    return [heading, ...passages].filter(Boolean).join("\n");
+  });
+  if (selected.length < matches.length) lines.push(`Showing ${selected.length} of ${matches.length} matches. Increase --limit for more.`);
+  return lines.join("\n") || "No matches.";
+}
+
 function readList(
   fs: FileSystem, root: string, command: RecordGroup, action: "list" | "search", args: string[], flags: Flags, usage: string,
 ): unknown {
   const searching = action === "search";
   if (args.length !== (searching ? 1 : 0)) throw new Error(`Usage: ${usage}`);
-  validateFlags(flags, command === "work" ? [...filterFlags, ...workFilters] : filterFlags);
+  const allowed = [...filterFlags, ...(command === "work" ? workFilters : []), ...(searching ? ["ids", "group-by"] : [])];
+  validateFlags(flags, allowed);
+  const group = flag(flags, "group-by");
+  if (group !== undefined && group !== "none" && group !== "id") throw new Error("--group-by requires none or id.");
   const type = listType(command, flag(flags, "type"));
-  const fields = selectedFields(flag(flags, "fields"), searching);
-  const limit = integerOption(flags, "limit") ?? (searching ? 10 : undefined);
+  const fields = selectedFields(flag(flags, "fields"), searching, group);
+  const limit = integerOption(flags, "limit");
+  const requested = idList(flags, "ids");
   const filters = {
     status: flag(flags, "status"),
     parent: flag(flags, "parent"),
@@ -161,11 +211,16 @@ function readList(
   const anchor = expandStoryId(dependency ?? dependent);
   if (flags.transitive && !anchor) throw new Error("--transitive requires --depends-on or --dependencies-of.");
 
-  const records = type
-    ? listRecords(fs, root, type)
-    : knowledgeTypes.flatMap((kind) => listRecords(fs, root, kind)).sort((left, right) => left.id.localeCompare(right.id));
+  // Validate explicit IDs against the entire index before applying any filters.
+  // Dependency traversal still sees all stories, even if only a few IDs were requested.
+  const all = requested ? listRecords(fs, root) : undefined;
+  const ids = requested ? new Set(resolveShowRecords(fs, root, command, requested, all).map(({ id }) => id)) : undefined;
+  const records = all ? all.filter((record) => type ? record.type === type : record.type !== "story")
+    : type ? listRecords(fs, root, type)
+      : knowledgeTypes.flatMap((kind) => listRecords(fs, root, kind)).sort((left, right) => left.id.localeCompare(right.id));
   const linked = anchor && walkDependencies(records, anchor, dependency ? "dependents" : "dependencies", flags.transitive === true);
-  const filtered = records.filter((record) => (!linked || linked.has(record.id)) && matchesRecord(record, filters));
+  const filtered = records.filter((record) => (!ids || ids.has(record.id)) && (!linked || linked.has(record.id)) && matchesRecord(record, filters));
+  if (group) return readPassages(fs, filtered, args[0], group, fields, limit, flags.json === true);
   const matches = searching ? searchRecords(filtered, args[0]) : filtered.map((record) => ({ record, excerpt: "" }));
   const results = matches.slice(0, limit);
   const hasMore = results.length < matches.length;
@@ -177,7 +232,7 @@ function readList(
       if (!fields && command === "work" && !searching && record.metadata.parent === undefined) delete row.parent;
       return row;
     });
-    return limit === undefined ? { results: rows } : { results: rows, total: matches.length, hasMore };
+    return envelope(rows, matches.length, limit);
   }
 
   const lines = results.map(({ record, excerpt }) => {
@@ -193,7 +248,7 @@ function readList(
 }
 
 /** Collect all requested records from one index, validating the entire batch before output. */
-function resolveShowRecords(fs: FileSystem, root: string, group: RecordGroup, args: string[]): RecordEntry[] {
+function resolveShowRecords(fs: FileSystem, root: string, group: RecordGroup, args: string[], all?: RecordEntry[]): RecordEntry[] {
   const ids = [...new Set(args.map((id) => group === "work" ? expandStoryId(id) : id))];
   const prefixes = Object.values(recordTypes).map(({ prefix }) => prefix);
   for (const id of ids) {
@@ -202,7 +257,7 @@ function resolveShowRecords(fs: FileSystem, root: string, group: RecordGroup, ar
     }
   }
   const index = new Map<string, RecordEntry[]>();
-  for (const record of listRecords(fs, root)) {
+  for (const record of all ?? listRecords(fs, root)) {
     const matches = index.get(record.id);
     if (matches) matches.push(record);
     else index.set(record.id, [record]);
@@ -289,12 +344,16 @@ export function recordLookupCommands(group: RecordGroup): CommandDefinition[] {
     {
       name: "search",
       summary: "Search record IDs, titles, and bodies.",
-      syntax: "TEXT [filters] [--fields LIST] [--limit N] [--json]",
+      syntax: "TEXT [filters] [--ids LIST] [--group-by none|id] [--fields LIST] [--limit N] [--json]",
       details: [
         filterHelp(group),
-        "Search ranks matches and includes a short excerpt. It defaults to 10 results.",
-        "The excerpt field is also available with --fields.",
-        "JSON contains { results, total, hasMore }.",
+        "Plain text requires all words, case-insensitively. Use '/token|usage/i' for a native regex with flags; slash-leading queries require /pattern/flags.",
+        "Default discovery ranks records and provides excerpt. --ids LIST scopes the search to validated record IDs.",
+        "--group-by none returns body passages as { id, line, match }; --group-by id groups them as { id, matches: [{ line, match }] }.",
+        "Passage mode requires all literal words on the same line; regex scans the whole body and returns one passage per starting line. Lines include frontmatter.",
+        "Passage fields: record metadata (except body), plus line,match for none or matches for id. Passages are bounded to 240 characters.",
+        "No implicit limit. --limit N caps records or passages before grouping; JSON contains total and hasMore only with an explicit limit.",
+        "Regex evaluation has a 2-second batch execution budget; use scoped IDs and explicit limits for investigation.",
         "",
         `Example: ${searchExample(group)}`,
       ].join("\n"),

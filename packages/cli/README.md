@@ -81,7 +81,21 @@ agentctl work blockers 1 2 STORY-0003 --json
 agentctl work blockers --json
 ```
 
-Search matches all words case-insensitively across a record's ID, title, and body. It ranks title matches higher and returns a short matching excerpt when available. Search defaults to 10 results. Use `--limit N` to change the search limit or cap a list. All list and search commands return a JSON object with a `results` array, including empty results. Search and explicitly limited lists also include `total` (all matching records before limiting) and `hasMore` (whether matching records were omitted). Unlimited lists return only `{ results }`.
+Search matches all words case-insensitively across a record's ID, title, and body. It ranks title matches higher and returns a short matching excerpt when available. Plain queries remain literal (for example, `config.json` matches the literal dot). Use JavaScript-style `/pattern/flags` for native regex, with case sensitivity and other flags controlled by the expression itself. A slash-leading query must use this notation; escape literal slashes within the pattern when needed. No regex flag is required.
+
+```sh
+agentctl work search "token usage" --fields id,summary --limit 10 --json
+agentctl work search '/token|usage/i' --ids 43,49 --group-by none --limit 20 --json
+agentctl knowledge search '/^## Context/m' --ids ADR-0001,PRD-0001 --group-by id --json
+```
+
+`--ids LIST` restricts either search command to comma-separated record IDs; work accepts numeric story IDs. IDs are deduplicated and all validated before filters apply. Scope combines with type, status, relationship and date filters.
+
+Without grouping, search discovers records. `--group-by none` instead returns individual matching body passages as `{ id, line, match }`; `--group-by id` returns `{ id, matches: [{ line, match }] }` per matching record. Plain words must occur on the same body line in passage modes. Regex scans the entire body, including headings, with native flags (including multiline and dot-all), returning one passage per starting line even if several matches start there. A multiline match can include multiple lines. Line numbers are one-based in the original Markdown file, including frontmatter. Passages follow canonical ID and line order; each is bounded to 240 Unicode characters, with ellipses marking truncation. Regex evaluation is interrupted after a two-second batch budget and returns an error without partial results. Scope complex expressions to selected records.
+
+All list and search commands return `{ results }`, including empty results, unless `--limit N` is explicitly supplied. Only then are `total` and `hasMore` included. Discovery limits count records; passage limits count matching passages **before grouping**, as does `total` in either passage mode. There is no implicit limit. Use explicit limits to control agent context size.
+
+Passage projections allow record fields and metadata other than `body`, plus `line,match` for ungrouped results or `matches` for grouped results. Grouped `matches` always contains line and match objects. The query-specific `excerpt` field is available only in default discovery. For example, `--group-by none --fields id,line,match` or `--group-by id --fields id,title,matches`.
 
 Filters combine with AND. Use `--related-to ID` and `--supersedes ID` to match IDs in those frontmatter lists, and `--source ID` or `--parent ID` to match a record's source or parent. Stories also support `--priority 1..5`, with missing priority treated as 3.
 
@@ -122,7 +136,7 @@ agentctl knowledge show PRD-0001 ADR-0001 --body --json
 
 Full show JSON uses the same canonical ID keys, with flattened frontmatter, canonical type/title/status/file/body and no redundant ID. The body has no frontmatter or leading blank lines. Custom metadata is retained; canonical properties take precedence, and conflicting custom values (including a custom `frontmatter` property) are preserved in a reserved `frontmatter` object only when needed. Identical redundant values are omitted. The absolute file path is unchanged. Explicit `--fields id` still returns an ID field. `--body --json` returns an ID-keyed map of Markdown strings; it cannot be combined with `--fields`. Single-record plain Markdown output is unchanged; batched plain output labels and separates records. `--section NAME[,NAME...]` selects exact Markdown from level-two headings using lowercase slugs (e.g. `acceptance-criteria`); nested headings and code fences are preserved, missing sections return `null`, and present empty sections return `""`. Ambiguous matching headings fail the entire batch. Section mode cannot be combined with `--body` or `--fields` and returns ID-keyed section objects even for one section.
 
-**JSON migration:** Consumers of the previous single-record JSON must access `response[id]` instead of `response`; frontmatter fields are directly on that record. Body-only callers also access `response[id]`. Unlimited list callers must use `response.results` instead of treating the response as an array. Limited list and search envelopes are unchanged. See `agentctl knowledge --help` or `agentctl work --help` for available filters and fields.
+**JSON migration:** Consumers of the previous single-record JSON must access `response[id]` instead of `response`; frontmatter fields are directly on that record. Body-only callers also access `response[id]`. Unlimited list callers must use `response.results` instead of treating the response as an array. Limited list and search envelopes are unchanged. Unlimited search now returns only `{ results }`; explicitly supply `--limit` if you need pagination metadata or the previous ten-record cap. See `agentctl knowledge --help` or `agentctl work --help` for available filters and fields.
 
 ## Development
 
