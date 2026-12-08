@@ -32,6 +32,7 @@ function recordCreationDetails(kind: "work" | "knowledge" | "capture", type?: st
     '  agentctl work add --title "Improve retries" --parent PRD-0001 \\',
     "    --section 'outcome=Retry transient errors.' --section-file acceptance-criteria=criteria.md",
   ] : kind === "capture" ? [
+    '  agentctl knowledge capture "Retry behavior" --section-file discovery=details.md',
     '  agentctl knowledge capture "Retry behavior" --source STORY-0001 \\',
     "    --section-file discovery=details.md",
   ] : [
@@ -55,6 +56,7 @@ function recordCreationDetails(kind: "work" | "knowledge" | "capture", type?: st
     "--section-file NAME=PATH reads Markdown from a file relative to the current directory.",
     "--section-file NAME=- reads one section from stdin, for example with the quoted heredoc below.",
     "Repeat these options for different sections. Omitted sections start empty.",
+    ...(kind === "capture" ? ["--source ID is optional; supply an existing canonical record ID only when it provides useful provenance."] : []),
     "Use Markdown lists, quotes, code fences, links, and headings of level three or deeper inside sections.",
     "Resolve links from the generated record's directory. See the returned path or use show ID --body to read it.",
     ...(kind === "work" ? ["--depends-on and --blocked-by accept numeric story IDs.", "New stories default to pending. Use --status deferred --reason TEXT to record work for later, or --status proposed to await approval.", "Use agentctl task notes add for the managed Notes section."] : []),
@@ -145,14 +147,14 @@ export const knowledgeAddCommand: CommandDefinition = {
 
 export const knowledgeCaptureCommand: CommandDefinition = {
   name: "capture",
-  summary: "Capture a discovery as a note linked to a source record.",
-  syntax: "TITLE --source ID" + sectionOptions,
+  summary: "Capture a discovery as a standalone or source-linked note.",
+  syntax: "TITLE [--source ID]" + sectionOptions,
   details: () => recordCreationDetails("capture"),
   acceptsSections: true,
   run({ args, flags, sections, fs, root, cwd, stdin, json, emit, usage }) {
     if (args.length > 1) throw new Error("Unexpected argument. See 'agentctl knowledge capture -h'.");
     const record = addRecord(fs, root, {
-      type: "note", title: requireArg(args[0], usage), source: flag(flags, "source"), summary: textOption(flags, "summary"),
+      type: "note", title: requireArg(args[0], usage), source: textOption(flags, "source"), summary: textOption(flags, "summary"),
       sections: readSections("note", sections, fs, cwd, stdin),
     });
     emit(json ? creationReceipt(record) : `Captured ${record.id}: ${record.file}`);

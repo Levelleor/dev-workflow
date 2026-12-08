@@ -16,7 +16,7 @@ agentctl status --json          # machine-readable task counts
 agentctl knowledge add --type prd --title "My product"
 agentctl work add --title "First feature" --parent PRD-0001
 agentctl work list --json
-agentctl knowledge capture "Research note" --source STORY-0001
+agentctl knowledge capture "Research note"
 agentctl config show
 agentctl config get models.roles.worker.model
 agentctl config set models.roles.worker.thinking high
@@ -252,4 +252,4 @@ agentctl task STORY-0002 notes list --json
 
 Notes live in the task Markdown under `## Notes` with IDs `N001`, `N002`, etc. IDs are never reused after deletion. They can be accessed on a particular task even when it is not in progress. Without a task ID, exactly one task must be in progress. Since notes are part of the task document, `task getcontext` includes them automatically.
 
-Task-specific notes are distinct from `knowledge capture`, which records wider discoveries in the knowledge inbox.
+Task-specific notes are distinct from `knowledge capture`, which records wider discoveries in the knowledge inbox. A note may stand alone: `agentctl knowledge capture "Provider limitation" --section 'discovery=Requests must execute sequentially.'`. Supply `--source ID` only when an existing canonical record provides useful provenance. The source is validated when supplied and omitted from frontmatter otherwise; both forms are searchable.
