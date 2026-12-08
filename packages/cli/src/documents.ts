@@ -126,10 +126,7 @@ function documentRelationships(document: Document, identities: Map<string, Ident
     if (type === "story" && metadata.parent === undefined) issue("parent", "Stories require --parent <PRD-ID>.");
     else check("parent", metadata.parent, type === "story" ? "prd" : plan ? "story" : undefined);
   }
-  if (type === "note" || metadata.source !== undefined) {
-    if (type === "note" && metadata.source === undefined) issue("source", "Inbox notes require --source <existing-record-ID>.");
-    else check("source", metadata.source);
-  }
+  if (metadata.source !== undefined) check("source", metadata.source);
   const lists = { related: undefined, depends_on: "story", blocked_by: "story", supersedes: "adr" } as const;
   for (const [field, expected] of Object.entries(lists)) {
     const values = metadata[field];

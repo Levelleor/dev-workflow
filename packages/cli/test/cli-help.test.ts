@@ -33,7 +33,7 @@ describe("command manuals", () => {
     [["knowledge", "search"], "knowledge search TEXT [filters] [--ids LIST] [--group-by none|id] [--fields LIST] [--limit N] [--json]"],
     [["knowledge", "show"], "knowledge show ID [ID ...] [--body | --fields LIST | --section LIST] [--json]"],
     [["knowledge", "add"], /^knowledge add --type .* --title TEXT \[--related ID\[,ID\.\.\.\]\]$/],
-    [["knowledge", "capture"], "knowledge capture TITLE --source ID"],
+    [["knowledge", "capture"], "knowledge capture TITLE [--source ID]"],
     [["config"], "config <command> [args]"],
     [["config", "show"], "config show [--json]"],
     [["config", "get"], "config get KEY [--json]"],

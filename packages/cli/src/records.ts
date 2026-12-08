@@ -131,7 +131,7 @@ export function addRecord(fs: FileSystem, root: string, input: NewRecord): Recor
     if (input.summary !== undefined) metadata.summary = input.summary.replace(/\s+/gu, " ").trim();
     if (input.deferredReason !== undefined) metadata.deferred_reason = input.deferredReason.trim();
     if (input.parent) metadata.parent = input.parent;
-    if (input.source) metadata.source = input.source;
+    if (input.source !== undefined) metadata.source = input.source;
     if (input.type === "story") {
       metadata.depends_on = input.dependsOn ?? [];
       if (input.blockedBy) metadata.blocked_by = input.blockedBy;

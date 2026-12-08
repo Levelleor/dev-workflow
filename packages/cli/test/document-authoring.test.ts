@@ -116,6 +116,49 @@ describe("section-based record creation", () => {
     expect(findRecord(fs, "/repo", "STORY-0002").metadata).toMatchObject({ depends_on: [first.id], blocked_by: [first.id] });
   });
 
+  it("captures standalone knowledge without a source and preserves optional provenance", () => {
+    const { fs, call } = repository();
+    const capture = ["knowledge", "capture", "Provider concurrency", "--summary", "Sequential requests.",
+      "--section", "discovery=Concurrent requests produce inconsistent state."];
+    const created = call([...capture, "--json"]);
+    expect(created.code).toBe(0);
+    const note = JSON.parse(created.output);
+    expect(note).toEqual({ id: "NOTE-0001", status: "inbox", file: "/repo/docs/knowledge/inbox/NOTE-0001-provider-concurrency.md" });
+    const saved = findRecord(fs, "/repo", note.id);
+    expect(saved.metadata).not.toHaveProperty("source");
+    expect(saved.body).toContain("Concurrent requests produce inconsistent state.");
+    expect(fs.readFileSync("/repo/docs/knowledge/inbox/README.md", "utf8")).toContain("[NOTE-0001: Provider concurrency]");
+    expect(call(["docs", "lint"]).code).toBe(0);
+    expect(call(["doctor"]).code).toBe(0);
+
+    const prd = addRecord(fs, "/repo", { type: "prd", title: "Provider" });
+    const linked = call(["knowledge", "capture", "Linked observation", "--source", prd.id, "--section", "discovery=Concurrent requests fail.", "--json"]);
+    expect(linked.code).toBe(0);
+    expect(findRecord(fs, "/repo", JSON.parse(linked.output).id).metadata.source).toBe(prd.id);
+    expect(JSON.parse(call(["knowledge", "search", "concurrent requests", "--fields", "id,source", "--json"]).output)).toEqual({
+      results: [{ id: "NOTE-0001", source: null }, { id: "NOTE-0002", source: prd.id }],
+    });
+    expect(JSON.parse(call(["knowledge", "list", "--type", "note", "--source", prd.id, "--fields", "id,source", "--json"]).output)).toEqual({
+      results: [{ id: "NOTE-0002", source: prd.id }],
+    });
+    expect(JSON.parse(call(["knowledge", "show", note.id, "--json"]).output)[note.id]).not.toHaveProperty("source");
+
+    const index = "/repo/docs/knowledge/inbox/README.md";
+    const before = fs.readFileSync(index, "utf8");
+    for (const flags of [["--source"], ["--source="], ["--source", " "], ["--source", "STORY-9999"], ["--source", "1"]]) {
+      expect(call([...capture, ...flags, "--json"])).toMatchObject({ code: 1, output: "", error: expect.stringContaining("source") });
+      expect(fs.readFileSync(index, "utf8")).toBe(before);
+      expect(fs.readdirSync("/repo/docs/knowledge/inbox")).toHaveLength(3);
+    }
+    const original = fs.readFileSync(note.file, "utf8");
+    for (const source of ["null", "''", "[]", "STORY-9999"]) {
+      fs.writeFileSync(note.file, original.replace("type: note\n", "type: note\nsource: " + source + "\n"));
+      expect(call(["docs", "lint"]).code).toBe(1);
+    }
+    fs.writeFileSync(note.file, original);
+    expect(call(["docs", "lint"]).code).toBe(0);
+  });
+
   it("rolls back the new record when it cannot atomically update the index", () => {
     const { fs, call } = repository();
     const directory = "/repo/docs/decisions";

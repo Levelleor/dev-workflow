@@ -33,6 +33,10 @@ jobs:
           (cd "$tmp" && node "$GITHUB_WORKSPACE/packages/cli/dist/index.js" doctor)
           cli="$GITHUB_WORKSPACE/packages/cli/dist/index.js"
           (cd "$tmp" && node "$cli" knowledge add --type prd --title "Smoke product")
+          (cd "$tmp" && node "$cli" knowledge capture "Standalone observation" --section 'discovery=Keep this rationale.' --json > "$tmp/standalone-note.json")
+          (cd "$tmp" && node "$cli" knowledge show NOTE-0001 --json > "$tmp/note-record.json")
+          node -e 'const d=require(process.argv[1]); if (Object.hasOwn(d["NOTE-0001"],"source") || !d["NOTE-0001"].body.includes("Keep this rationale.")) process.exit(1)' "$tmp/note-record.json"
+          (cd "$tmp" && node "$cli" docs lint)
           (cd "$tmp" && node "$cli" work add --title "Smoke implementation" --parent PRD-0001)
           (cd "$tmp" && node "$cli" work add --title "Explicitly selected" --parent PRD-0001)
           (cd "$tmp" && node "$cli" task claim STORY-0002 > "$tmp/claim-result.txt")

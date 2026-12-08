@@ -29,6 +29,12 @@ describe("versioned knowledge and work records", () => {
     const prd = addRecord(fs, "/repo", { type: "prd", title: "Service" });
     const note = addRecord(fs, "/repo", { type: "note", title: "Possible issue", source: prd.id });
     expect(note.metadata.source).toBe(prd.id);
+    const standalone = addRecord(fs, "/repo", { type: "note", title: "Standalone observation" });
+    expect(standalone.metadata).not.toHaveProperty("source");
+    for (const source of ["", " ", "NOTE-9999"]) {
+      expect(() => addRecord(fs, "/repo", { type: "note", title: "Invalid source", source })).toThrow(/source/);
+    }
+    expect(listRecords(fs, "/repo", "note")).toHaveLength(2);
     expect(() => addRecord(fs, "/repo", { type: "adr", title: "Bad link", related: ["ADR-9999"] })).toThrow(/Unknown related/);
   });
 });

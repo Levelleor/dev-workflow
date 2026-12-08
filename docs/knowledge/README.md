@@ -15,7 +15,7 @@ Each record must be linked from its category index (until a generated index exis
 - Active execution plan → `docs/work/plans/`.
 - Research questions, sources, findings and trade-offs → [research records](research/README.md).
 - Brainstormed ideas, reasoning and options set aside → [brainstorming records](brainstorming/README.md).
-- Material whose classification is unclear → `docs/knowledge/inbox/` with originating task and source.
+- Reusable discoveries or material whose classification is unclear → `docs/knowledge/inbox/`. Link an originating record with `--source ID` when relevant; standalone notes are valid.
 
 Do not invent a new top-level taxonomy for one document. If genuinely necessary, propose a structure change and update indexes. When uncertain, capture an item in the inbox instead of asking for trivial filename decisions; ask for review when product intent, security or architecture would change.
 
