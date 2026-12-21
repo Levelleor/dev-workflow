@@ -35,9 +35,12 @@ export type EventInput = {
   gate?: string;
   code?: string;
   handoff?: Handoff;
+  previous_handoff?: Handoff;
   verification?: Verification;
 };
-export type ActivityEvent = EventInput & { sequence: number; at: string };
+export type TimedEvent = EventInput & { at: string };
+export type ActivityEvent = TimedEvent & { sequence: number };
+export type ActivityVerification = Pick<TimedEvent, "at" | "type" | "story" | "code"> & { verification: Verification };
 
 export type Activity = {
   id: string;
@@ -47,16 +50,14 @@ export type Activity = {
   status: string;
   updated_at: string | null;
   handoff_at: string | null;
-  handoff_sequence: number | null;
   stale: boolean;
   blockers: string[];
-  verification_sequence: number | null;
-  verification_passed: boolean | null;
+  verification: ActivityVerification | null;
   body: string;
 };
 export type Snapshot = {
-  schema_version: 1;
-  last_event: number;
+  schema_version: 2;
+  next_activity_id: number;
   updated_at: string | null;
   activities: Activity[];
 };
@@ -87,7 +88,7 @@ export function validateHandoff(value: unknown): asserts value is Handoff {
 
 function validateEvent(value: unknown, sequence: number): asserts value is ActivityEvent {
   if (!mapping(value) || Object.keys(value).some(key => ![
-    "sequence", "at", "type", "activity", "story", "record", "note", "gate", "code", "handoff", "verification",
+    "sequence", "at", "type", "activity", "story", "record", "note", "gate", "code", "handoff", "previous_handoff", "verification",
   ].includes(key)) || value.sequence !== sequence || !timestamp(value.at)
     || !eventTypes.includes(value.type as EventType)
     || (value.activity !== undefined && !matches(value.activity, /^(?:ACT-\d{6,}|STORY-\d{4,})$/))
@@ -104,6 +105,12 @@ function validateEvent(value: unknown, sequence: number): asserts value is Activ
     if (value.story !== undefined ? value.story !== value.activity || value.handoff.kind !== "implementation"
       : !matches(value.activity, activityPattern)) throw new Error("Handoff event has an inconsistent story or activity ID.");
   } else if (value.handoff !== undefined) throw new Error("Unexpected handoff content in activity journal.");
+  if (value.previous_handoff !== undefined) {
+    if (!["handoff.saved", "handoff.closed", "task.implemented", "task.deferred"].includes(String(value.type))) {
+      throw new Error("Unexpected previous handoff in activity journal.");
+    }
+    validateHandoff(value.previous_handoff);
+  }
   if (value.type === "handoff.closed" && !matches(value.activity, activityPattern)) throw new Error("Invalid closed activity.");
   if (String(value.type).startsWith("task.") && !value.story) throw new Error("Task event is missing its story ID.");
   if (value.type === "record.created" && !value.record) throw new Error("Record event is missing its record ID.");
@@ -152,10 +159,12 @@ export function replaceContinuityFile(fs: FileSystem, file: string, content: str
   }
 }
 
-export function readJournal(fs: FileSystem, root: string): ActivityEvent[] {
+function journalContents(fs: FileSystem, root: string): string {
   const file = regularPath(fs, root, journalPath);
-  if (!fs.existsSync(file)) return [];
-  const raw = fs.readFileSync(file, "utf8");
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n") : "";
+}
+
+function parseJournal(raw: string): ActivityEvent[] {
   if (!raw) return [];
   if (!raw.endsWith("\n")) throw new Error("Activity journal is incomplete. Restore it before continuing.");
   return raw.slice(0, -1).split("\n").map((line, index) => {
@@ -166,71 +175,86 @@ export function readJournal(fs: FileSystem, root: string): ActivityEvent[] {
   });
 }
 
-/** Caller holds the record lock. Commit the event before rendering NOW.md. */
-export function appendEvent(fs: FileSystem, root: string, events: ActivityEvent[], input: EventInput): ActivityEvent {
-  const event = { ...input, at: new Date().toISOString(), sequence: events.length + 1 };
-  validateEvent(event, events.length + 1);
-  const file = regularPath(fs, root, journalPath);
-  const previous = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-  replaceContinuityFile(fs, file, previous + JSON.stringify(event) + "\n");
-  events.push(event);
+export function readJournal(fs: FileSystem, root: string): ActivityEvent[] {
+  return parseJournal(journalContents(fs, root));
+}
+
+/** Caller holds the record lock. The local sequence is independent of the portable snapshot. */
+export function appendEvent(fs: FileSystem, root: string, input: TimedEvent): ActivityEvent {
+  const previous = journalContents(fs, root);
+  const sequence = parseJournal(previous).length + 1;
+  const event = { ...input, sequence };
+  validateEvent(event, sequence);
+  replaceContinuityFile(fs, regularPath(fs, root, journalPath), previous + JSON.stringify(event) + "\n");
   return event;
 }
 
 export function renderSnapshot(snapshot: Snapshot): string {
-  const { activities, ...metadata } = snapshot;
-  const table = activities.map(({ body, ...activity }) => ({ ...activity, body_length: body.length }));
-  return `---\n${stringify({ ...metadata, activities: table }).trimEnd()}\n---\n\n# Current project activity\n\n` +
-    activities.map(({ id, body }) => `## ${id}\n\n${body}\n\n`).join("");
+  const { activities, schema_version, next_activity_id, updated_at } = snapshot;
+  const normalized = activities.map(activity => ({ ...activity, body: activity.body.replaceAll("\r\n", "\n") }));
+  const table = normalized.map(activity => ({
+    id: activity.id, title: activity.title, kind: activity.kind, story: activity.story, status: activity.status,
+    updated_at: activity.updated_at, handoff_at: activity.handoff_at, stale: activity.stale,
+    blockers: activity.blockers, verification: activity.verification, body_length: activity.body.length,
+  }));
+  const sections = normalized.map(({ id, body }) => `## ${id}${body ? "\n\n" + body : ""}`).join("\n\n");
+  return `---\n${stringify({ schema_version, next_activity_id, updated_at, activities: table }).trimEnd()}\n---\n\n# Current project activity\n` +
+    (sections ? "\n" + sections + "\n" : "");
 }
 
-export const emptySnapshot = (): Snapshot => ({ schema_version: 1, last_event: 0, updated_at: null, activities: [] });
+export const emptySnapshot = (): Snapshot => ({ schema_version: 2, next_activity_id: 1, updated_at: null, activities: [] });
 
 export function parseSnapshot(raw: string): Snapshot {
   const front = readFrontmatter(raw);
   const invalid = () => new Error("Invalid docs/NOW.md structure. Use agentctl handoff to maintain it.");
   const meta = front?.metadata;
-  if (!front || !meta || meta.schema_version !== 1 || !Number.isSafeInteger(meta.last_event)
-    || (meta.last_event as number) < 0 || (meta.updated_at !== null && !timestamp(meta.updated_at))
-    || !Array.isArray(meta.activities) || Object.keys(meta).some(key => !["schema_version", "last_event", "updated_at", "activities"].includes(key))) throw invalid();
-  const prefix = "\n# Current project activity\n\n";
+  if (!front || !meta || meta.schema_version !== 2 || !Number.isSafeInteger(meta.next_activity_id)
+    || (meta.next_activity_id as number) < 1 || (meta.updated_at !== null && !timestamp(meta.updated_at))
+    || !Array.isArray(meta.activities) || Object.keys(meta).some(key => !["schema_version", "next_activity_id", "updated_at", "activities"].includes(key))) throw invalid();
+  const prefix = "\n# Current project activity\n" + (meta.activities.length ? "\n" : "");
   if (!front.body.startsWith(prefix)) throw invalid();
   let remaining = front.body.slice(prefix.length);
   const ids = new Set<string>();
   const activities: Activity[] = [];
-  for (const entry of meta.activities) {
+  for (const [index, entry] of meta.activities.entries()) {
     if (!mapping(entry) || Object.keys(entry).some(key => ![
-      "id", "kind", "title", "story", "status", "updated_at", "handoff_at", "handoff_sequence", "stale", "blockers", "verification_sequence", "verification_passed", "body_length",
+      "id", "kind", "title", "story", "status", "updated_at", "handoff_at", "stale", "blockers", "verification", "body_length",
     ].includes(key)) || !matches(entry.id, /^(?:ACT-\d{6,}|STORY-\d{4,})$/) || ids.has(entry.id)
       || !activityKinds.includes(entry.kind as ActivityKind) || typeof entry.title !== "string" || !entry.title.trim()
       || (entry.story !== null && (!matches(entry.story, storyPattern) || entry.id !== entry.story))
-      || (entry.story === null && !matches(entry.id, activityPattern))
+      || (entry.story === null && (!matches(entry.id, activityPattern) || Number(entry.id.slice(4)) >= (meta.next_activity_id as number)))
       || typeof entry.status !== "string" || !entry.status.trim()
       || (entry.updated_at !== null && !timestamp(entry.updated_at))
       || (entry.handoff_at !== null && !timestamp(entry.handoff_at))
-      || (entry.handoff_sequence !== null && (!Number.isSafeInteger(entry.handoff_sequence) || (entry.handoff_sequence as number) < 1 || (entry.handoff_sequence as number) > (meta.last_event as number)))
-      || (entry.handoff_at === null) !== (entry.handoff_sequence === null)
       || typeof entry.stale !== "boolean" || !Array.isArray(entry.blockers) || entry.blockers.some(reason => typeof reason !== "string")
-      || (entry.verification_sequence !== null && (!Number.isSafeInteger(entry.verification_sequence) || (entry.verification_sequence as number) < 1 || (entry.verification_sequence as number) > (meta.last_event as number)))
-      || (entry.verification_passed !== null && typeof entry.verification_passed !== "boolean")
-      || (entry.verification_sequence === null) !== (entry.verification_passed === null)
       || !Number.isSafeInteger(entry.body_length)
       || (entry.body_length as number) < 0 || (entry.body_length as number) > 8000) throw invalid();
-    const heading = `## ${entry.id}\n\n`;
+    if (entry.verification !== null) {
+      const result = entry.verification;
+      if (!mapping(result) || Object.keys(result).some(key => !["at", "type", "story", "code", "verification"].includes(key))
+        || !["verification.completed", "task.completion-failed", "task.implemented"].includes(String(result.type))
+        || result.verification === undefined) throw invalid();
+      validateEvent({ ...result, sequence: 1 }, 1);
+    }
+    const length = entry.body_length as number;
+    const heading = `## ${entry.id}${length ? "\n\n" : ""}`;
     if (!remaining.startsWith(heading)) throw invalid();
     const start = heading.length;
-    const end = start + (entry.body_length as number);
-    if (remaining.slice(end, end + 2) !== "\n\n") throw invalid();
+    const end = start + length;
+    const tail = remaining.slice(end);
+    const last = index === meta.activities.length - 1;
+    const delimiter = last ? "\n" : "\n\n";
+    if (!tail.startsWith(delimiter)) throw invalid();
     const body = remaining.slice(start, end);
     if (entry.handoff_at !== null) validateHandoff({ title: entry.title, kind: entry.kind, body });
     else if (body !== "") throw invalid();
     const { body_length, ...activity } = entry;
     activities.push({ ...activity, body } as Activity);
     ids.add(entry.id);
-    remaining = remaining.slice(end + 2);
+    remaining = tail.slice(delimiter.length);
   }
   if (remaining !== "") throw invalid();
-  return { schema_version: 1, last_event: meta.last_event as number, updated_at: meta.updated_at as string | null, activities };
+  return { schema_version: 2, next_activity_id: meta.next_activity_id as number, updated_at: meta.updated_at as string | null, activities };
 }
 
 export function readSnapshot(fs: FileSystem, root: string): Snapshot | undefined {

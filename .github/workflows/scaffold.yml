@@ -66,6 +66,25 @@ jobs:
           node -e 'const d=require(process.argv[1]); if (d.activities.length !== 2 || !d.activities.some(a => a.story === "STORY-0002" && a.body === "Continue implementation")) process.exit(1)' "$tmp/now.json"
           (cd "$tmp" && node "$cli" history --story 2 --type handoff --json > "$tmp/history.json")
           node -e 'const d=require(process.argv[1]); if (d.total !== 1 || d.events[0].handoff.body !== "Continue implementation") process.exit(1)' "$tmp/history.json"
+          test -f "$tmp/.agentctl/runtime/history/events.jsonl"
+          git -C "$tmp" init -q
+          git -C "$tmp" add AGENTS.md .agentctl/project.yaml .agentctl/models.yaml .agentctl/checks.yaml docs .gitignore .gitattributes
+          git -C "$tmp" -c user.name=CI -c user.email=ci@example.invalid commit -qm "Checkpoint project activity"
+          git -C "$tmp" check-ignore .agentctl/runtime/history/events.jsonl
+          ! git -C "$tmp" ls-files --error-unmatch .agentctl/runtime/history/events.jsonl >/dev/null 2>&1
+          clone="$(mktemp -d)"
+          git -c core.autocrlf=true clone --no-hardlinks -q "$tmp" "$clone"
+          test ! -e "$clone/.agentctl/runtime"
+          (cd "$clone" && node "$cli" now --json > "$tmp/transferred-now.json")
+          (cd "$clone" && node "$cli" history --story 2 --type handoff --json > "$tmp/transferred-history.json")
+          node -e 'const d=require(process.argv[1]); if (d.warnings.length || d.activities.length !== 2 || !d.activities.some(a => a.story === "STORY-0002" && a.body === "Continue implementation")) process.exit(1)' "$tmp/transferred-now.json"
+          node -e 'const d=require(process.argv[1]); if (d.total !== 0 || d.events.length) process.exit(1)' "$tmp/transferred-history.json"
+          test ! -e "$clone/.agentctl/runtime"
+          (cd "$clone" && node "$cli" task getcontext STORY-0002 > "$tmp/transferred-context.md")
+          grep -q "Explicitly selected" "$tmp/transferred-context.md"
+          (cd "$clone" && node "$cli" handoff save STORY-0002 --text "Continued from another machine")
+          (cd "$clone" && node "$cli" history --story 2 --type handoff --json > "$tmp/continued-history.json")
+          node -e 'const d=require(process.argv[1]); if (d.total !== 1 || d.events[0].handoff.body !== "Continued from another machine" || d.events[0].previous_handoff.body !== "Continue implementation") process.exit(1)' "$tmp/continued-history.json"
           (cd "$tmp" && node "$cli" task getcontext STORY-0002 > "$tmp/resumed-prompt.md")
           grep -q "Explicitly selected" "$tmp/resumed-prompt.md"
           grep -q "Smoke product" "$tmp/resumed-prompt.md"

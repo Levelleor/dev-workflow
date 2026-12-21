@@ -15,3 +15,5 @@ Add new items with a unique ID and parent/source reference, then link them here.
 - [STORY-0008: Publish agentctl from versioned Git tags](STORY-0008-publish-agentctl-from-versioned-git-tags.md)
 
 - [STORY-0009: Project continuity through NOW, handoffs and activity history](STORY-0009-project-continuity-through-now-handoffs-and-activity-history.md)
+
+- [STORY-0010: Portable project continuity through Git](STORY-0010-portable-project-continuity-through-git.md)

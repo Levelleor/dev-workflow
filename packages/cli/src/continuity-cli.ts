@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { flag, type Flags } from "./cli-arguments.js";
 import type { CommandDefinition } from "./cli-command.js";
 import {
-  activityKinds, eventTypes, readJournal, type ActivityKind, type ActivityEvent, storyPattern, activityPattern,
+  activityKinds, eventTypes, readJournal, type ActivityKind, type TimedEvent, storyPattern, activityPattern,
 } from "./continuity-store.js";
 import { closeHandoff, projectNow, saveHandoff } from "./continuity.js";
 import { expandStoryId } from "./story-id.js";
@@ -16,7 +16,7 @@ function options(flags: Flags, allowed: string[]): void {
   }
 }
 
-function eventLine(event: ActivityEvent): string {
+function eventLine(event: TimedEvent): string {
   const target = [event.activity ?? event.story, event.record, event.note, event.gate].filter(Boolean).join(" / ");
   const result = event.verification ? ` (${event.verification.passed ? "passed" : "failed"}; ${event.verification.checks.map(check => `${check.name}=${check.passed ? "pass" : "fail"}`).join(", ")})` : "";
   return `${event.at}  ${event.type}${target ? "  " + target : ""}${result}${event.code ? " [" + event.code + "]" : ""}`;
@@ -47,7 +47,7 @@ export const continuityCommands: CommandDefinition[] = [
     name: "now",
     summary: "Show current project activity, handoffs, blockers and historical verification.",
     syntax: "[--json]",
-    details: "Read-only. Reconstructs current state from project records and the activity journal. Historical verification is advisory and does not prove the current workspace passes.",
+    details: "Read-only. Reads portable handoffs from NOW.md and current story records. The optional local journal adds history. Historical verification is advisory and does not prove the current workspace passes.",
     run({ fs, root, args, flags, json, emit, usage }) {
       options(flags, []);
       if (args.length) throw new Error(`Usage: ${usage}`);
@@ -73,7 +73,7 @@ export const continuityCommands: CommandDefinition[] = [
           'Example: agentctl handoff save --title "Explore storage" --activity brainstorming --text "Considering alternatives."',
           "Example: agentctl handoff save STORY-0001 --body-file=-",
         ].join("\n"),
-        run({ fs, root, cwd, args, flags, stdin, json, emit, usage }) {
+        run({ fs, root, cwd, args, flags, stdin, json, emit, usage, warn }) {
           options(flags, ["title", "activity", "text", "body-file"]);
           const text = flag(flags, "text");
           const file = flag(flags, "body-file");
@@ -81,7 +81,7 @@ export const continuityCommands: CommandDefinition[] = [
           const event = saveHandoff(fs, root, {
             id: expandStoryId(args[0]), title: flag(flags, "title"), kind: flag(flags, "activity") as ActivityKind | undefined,
             body: text ?? (file === "-" ? stdin() : fs.readFileSync(resolve(cwd, file!), "utf8")),
-          });
+          }, warn);
           emit(json ? event : `Saved handoff ${event.activity}.`);
           return 0;
         },
@@ -90,10 +90,10 @@ export const continuityCommands: CommandDefinition[] = [
         name: "close",
         summary: "Close a standalone activity and preserve its handoff in history.",
         syntax: "ACT-ID [--json]",
-        run({ fs, root, args, flags, json, emit, usage }) {
+        run({ fs, root, args, flags, json, emit, usage, warn }) {
           options(flags, []);
           if (args.length !== 1) throw new Error(`Usage: ${usage}`);
-          const event = closeHandoff(fs, root, args[0]);
+          const event = closeHandoff(fs, root, args[0], warn);
           emit(json ? event : `Closed activity ${event.activity}.`);
           return 0;
         },
@@ -102,7 +102,7 @@ export const continuityCommands: CommandDefinition[] = [
   },
   {
     name: "history",
-    summary: "Query chronological project activity and previous handoffs.",
+    summary: "Query local chronological project activity and previous handoffs.",
     syntax: "[--since DATE|Nd] [--story ID] [--activity ID] [--type EVENT] [--limit N] [--json]",
     details: "Defaults to the latest 20 matching events, ordered oldest to newest. --since accepts YYYY-MM-DD, an ISO timestamp, or days such as 7d. --type matches an exact event name (such as handoff.saved) or event family (such as verification, which includes completion receipts).",
     run({ fs, root, args, flags, json, emit, usage }) {
@@ -126,7 +126,9 @@ export const continuityCommands: CommandDefinition[] = [
         && (!type || event.type === type || event.type.startsWith(type + ".") || (type === "verification" && event.verification !== undefined)));
       const events = matched.slice(-limit);
       emit(json ? { events, total: matched.length, hasMore: matched.length > events.length }
-        : events.map(event => eventLine(event) + (event.handoff ? `\n  ${event.handoff.title}\n${event.handoff.body}` : "")).join("\n\n") +
+        : events.map(event => eventLine(event)
+          + (event.previous_handoff ? `\nPrevious handoff — ${event.previous_handoff.title}\n${event.previous_handoff.body}` : "")
+          + (event.handoff ? `\n  ${event.handoff.title}\n${event.handoff.body}` : "")).join("\n\n") +
           (matched.length > events.length ? `\n\nShowing ${events.length} of ${matched.length} events; increase --limit or filter.` : "") || "No recorded activity.");
       return 0;
     },
