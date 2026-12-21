@@ -30,7 +30,7 @@ agentctl verify add browser --timeout 600 -- npx playwright test
 agentctl verify --profile scaffold       # legacy named profile
 ```
 
-Commands operate on the project containing the current working directory. `init` works in a new or existing directory; it creates missing files, adds local continuity ignore rules, and preserves existing `AGENTS.md`, documents and configuration files.
+Commands operate on the project containing the current working directory. `init` works in a new or existing directory; it creates missing files, manages continuity-related Git rules, and preserves existing `AGENTS.md`, documents and configuration files.
 
 Run `agentctl --help` for the command list. Use `-h`, `--help`, or the `help` command for any subcommand's usage. For example, `agentctl task claim -h` and `agentctl help task claim` show the same manual. Help works outside a project.
 
@@ -258,7 +258,7 @@ Task-specific notes are distinct from `knowledge capture`, which records wider d
 
 ## Project continuity
 
-Start sessions with `agentctl now` or `agentctl now --json`. The CLI combines current story records, workspace status, blockers, historical verification and the latest active handoffs. It works on existing projects without a migration.
+Start sessions with `agentctl now` or `agentctl now --json`. The CLI combines current story records, workspace status, blockers, historical verification and the latest active handoffs. Run `agentctl init` to create missing continuity files in a project.
 
 ```sh
 agentctl handoff save --title "Explore storage" --activity brainstorming --body-file=- <<'MARKDOWN'
@@ -267,7 +267,7 @@ Next: compare recovery after interrupted writes.
 MARKDOWN
 
 # Use the returned activity ID for subsequent updates.
-agentctl handoff save ACT-000001 --text "The user prefers a single local journal."
+agentctl handoff save ACT-000001 --text "The user prefers a single versioned handoff file."
 agentctl handoff save STORY-0001 --body-file=progress.md
 agentctl handoff close ACT-000001
 agentctl history --activity ACT-000001
@@ -275,13 +275,15 @@ agentctl history --story 1 --type verification --json
 agentctl history --since 7d --limit 50
 ```
 
-The CLI owns one generated `docs/NOW.md` per checkout. Its YAML schema contains activity IDs, kinds, titles, lifecycle state, timestamps and verification references. Each activity has its own Markdown body. Story activity is derived from the actual in-progress story, and completion or deferral removes it from the current view. Closing standalone activity preserves its history. Multiple standalone activities can coexist with a story.
+The CLI owns one generated `docs/NOW.md` per project. Its YAML schema contains activity IDs, kinds, titles, lifecycle state, timestamps and verification references. Each activity has its own Markdown body. Story activity is derived from the actual in-progress story, and completion or deferral removes it from the current view. Closing standalone activity preserves its history. Multiple standalone activities can coexist with a story.
 
-The local append-only event journal lives in `.agentctl/runtime/history/events.jsonl`. It stores every saved handoff version, successful CLI task and record mutations, and completed verification receipts without command arguments, shell output or transcripts. Explicit handoff content is retained, so omit secrets. The CLI installs ignore rules for both NOW and runtime data. Use durable knowledge records for cross-checkout sharing. Journal retention is indefinite until the user archives or removes local data. The initial file backend rewrites the journal atomically on append and is designed for a single checkout.
+The append-only local event journal lives in `.agentctl/runtime/history/events.jsonl`. It stores saved and previous handoff bodies, successful CLI task and record mutations, and completed verification receipts without command arguments, shell output or transcripts. The journal and debug logs stay Git-ignored. Explicit handoff content is retained, so omit secrets.
 
-The record lock serializes updates. The journal is committed before NOW is rendered, so a missing or older snapshot is reconstructed on read and regenerated on the next successful event. If a process dies before recording a successful task operation, its story state is still read directly from the records, but the event may be absent. An invalid or missing journal referenced by a snapshot is reported instead of silently losing history. If a killed writer leaves the existing task lock behind, ensure no coordinator is running before removing the abandoned lock. Separate worktrees retain separate state until shared coordination is implemented.
+Commit and push `docs/NOW.md` with the corresponding work and knowledge records when switching machines. On the destination machine, pull the same branch and run `agentctl now`. The portable snapshot retains active activity IDs, narrative, freshness and latest verification evidence. The new checkout starts with its own local activity history. An empty activities list is valid when no work is active. Git synchronization remains explicit, and the CLI configures LF line endings for NOW. If moving an active claim, securely transfer the existing ignored `.agentctl/runtime/task-claim.json` as well to preserve its claim-time verification policy. Without it, context is recoverable but task completion refuses until the coordinator restores the baseline or reviews and reclaims the task.
 
-Handoff freshness indicates subsequent scoped CLI activity, including potentially relevant unscoped knowledge and verification changes. It cannot detect unrecorded conversation or file edits. Verification is historical evidence, with its observed starting Git revision and dirty state when available. It is never a current-revision acceptance receipt. `agentctl now` reads without modifying continuity files.
+The record lock serializes updates. The CLI atomically writes NOW when current activity changes and independently attempts to append the local journal event. Missing or unreadable local history never prevents reading or updating a valid NOW. A failed snapshot write leaves its previous version intact. Current story records are reconciled on read so that completed or deferred stories do not appear active. After a story has been deferred or completed, retrieve its previous handoff through local history if needed. If a killed writer leaves the existing task lock behind, ensure no coordinator is running before removing the abandoned lock. Use one writer at a time across checkouts and synchronize before switching; Git does not coordinate concurrent writers.
+
+Handoff freshness indicates subsequent scoped CLI activity, including potentially relevant unscoped knowledge and verification changes. It cannot detect unrecorded conversation or file edits. Verification is historical evidence, with its observed starting Git revision and dirty state when available. NOW retains the latest receipt for each active activity; detailed history remains local. It is never a current-revision acceptance receipt. `agentctl now` reads without modifying continuity files.
 
 Enable operational debugging with `AGENTCTL_DEBUG=1 agentctl COMMAND`. The optional local `.agentctl/runtime/logs/agentctl.log` records command names, exit codes and durations, with one rotated backup at 256 KiB. It excludes command arguments and raw output. Debugging is independent of the persistent activity journal.
 

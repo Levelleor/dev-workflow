@@ -5,124 +5,157 @@ import { listRecords, type RecordEntry } from "./records.js";
 import { taskBlockers } from "./task.js";
 import type { VerifyResult } from "./verify.js";
 import {
-  activityPattern, appendEvent, emptySnapshot, type Activity, type ActivityEvent, type ActivityKind,
+  activityPattern, appendEvent, emptySnapshot, type Activity, type ActivityEvent, type ActivityKind, type TimedEvent,
   type EventInput, readJournal, readSnapshot, renderSnapshot, replaceContinuityFile, storyPattern,
   type Snapshot, validateHandoff, writeSnapshot,
 } from "./continuity-store.js";
 
-function applies(event: ActivityEvent, id: string): boolean {
+function applies(event: TimedEvent, id: string): boolean {
   if (event.activity) return event.activity === id;
   if (event.story) return event.story === id;
   // Unscoped knowledge changes and verification events can affect any activity.
   return event.type === "record.created" || event.type.startsWith("verification.");
 }
 
-function projectSnapshot(records: RecordEntry[], events: ActivityEvent[]): Snapshot {
-  const snapshot = emptySnapshot();
-  const latest = events.at(-1);
-  snapshot.last_event = latest?.sequence ?? 0;
-  snapshot.updated_at = latest?.at ?? null;
-  const activities = new Map<string, Activity>();
+/** Story records supply the live lifecycle; NOW.md supplies independent handoff context. */
+function reconcileSnapshot(records: RecordEntry[], saved: Snapshot | undefined): Snapshot {
+  const snapshot = saved ?? emptySnapshot();
+  const active = new Map(snapshot.activities.filter(activity => activity.story === null).map(activity => [activity.id, activity]));
   const byId = new Map(records.map(record => [record.id, record]));
-  // Current records are authoritative even if an operation was interrupted before logging.
   for (const story of records.filter(record => record.type === "story" && record.status === "in-progress")) {
-    activities.set(story.id, {
-      id: story.id, title: story.title.replace(/\s+/g, " ").trim().slice(0, 200), kind: "implementation", story: story.id,
-      status: story.status, updated_at: null, handoff_at: null, handoff_sequence: null, body: "", stale: false,
-      blockers: taskBlockers(story, byId), verification_sequence: null, verification_passed: null,
+    const previous = snapshot.activities.find(activity => activity.id === story.id);
+    active.set(story.id, {
+      id: story.id, kind: "implementation", story: story.id,
+      updated_at: previous?.updated_at ?? null, handoff_at: previous?.handoff_at ?? null,
+      stale: previous?.stale ?? false, body: previous?.body ?? "", verification: previous?.verification ?? null,
+      title: story.title.replace(/\s+/g, " ").trim().slice(0, 200), status: story.status, blockers: taskBlockers(story, byId),
     });
   }
-  for (const event of events) {
-    if (event.type === "handoff.saved" && event.handoff && event.activity) {
-      const existing = activities.get(event.activity);
-      if (event.story && !existing) continue;
-      activities.set(event.activity, {
-        id: event.activity, ...event.handoff, story: event.story ?? null,
-        title: existing?.story ? existing.title : event.handoff.title,
-        status: existing?.status ?? "active", updated_at: event.at,
-        handoff_at: event.at, handoff_sequence: event.sequence, stale: false,
-        blockers: existing?.blockers ?? [], verification_sequence: existing?.verification_sequence ?? null,
-        verification_passed: existing?.verification_passed ?? null,
-      });
-    } else if (event.type === "handoff.closed" && event.activity) {
-      activities.delete(event.activity);
-    } else {
-      for (const activity of activities.values()) {
-        if (!applies(event, activity.id)) continue;
-        activity.updated_at = event.at;
-        if (activity.handoff_sequence !== null) activity.stale = true;
-        if (event.verification) {
-          activity.verification_sequence = event.sequence;
-          activity.verification_passed = event.verification.passed;
-        }
-      }
+  return { ...snapshot, activities: [...active.values()].sort((a, b) => a.id.localeCompare(b.id)) };
+}
+
+function applyActivity(snapshot: Snapshot, event: TimedEvent): Snapshot {
+  const activities = new Map(snapshot.activities.map(activity => [activity.id, activity]));
+  let nextActivityId = snapshot.next_activity_id;
+  if (event.type === "handoff.saved" && event.handoff && event.activity) {
+    const current = activities.get(event.activity);
+    if (!current && !event.story) nextActivityId++;
+    activities.set(event.activity, {
+      id: event.activity, ...event.handoff, story: event.story ?? null,
+      title: current?.story ? current.title : event.handoff.title,
+      status: current?.status ?? "active", updated_at: event.at,
+      handoff_at: event.at, stale: false, blockers: current?.blockers ?? [],
+      verification: current?.verification ?? null,
+    });
+  } else if (event.type === "handoff.closed" && event.activity) {
+    activities.delete(event.activity);
+  } else {
+    for (const activity of activities.values()) {
+      if (!applies(event, activity.id)) continue;
+      const verification = event.verification ? {
+        at: event.at, type: event.type, ...(event.story ? { story: event.story } : {}),
+        ...(event.code ? { code: event.code } : {}), verification: event.verification,
+      } : event.type === "task.claimed" ? null : activity.verification;
+      activities.set(activity.id, { ...activity, updated_at: event.at, stale: activity.handoff_at !== null, verification });
     }
   }
-  snapshot.activities = [...activities.values()].sort((a, b) => a.id.localeCompare(b.id));
-  return snapshot;
+  return { ...snapshot, next_activity_id: nextActivityId,
+    activities: [...activities.values()].sort((a, b) => a.id.localeCompare(b.id)) };
 }
 
 function readState(fs: FileSystem, root: string) {
-  // Read the snapshot first, because writers commit the journal before the snapshot.
   const saved = readSnapshot(fs, root);
-  const events = readJournal(fs, root);
-  if (saved && saved.last_event > events.length) {
-    throw new Error("docs/NOW.md refers to missing activity history. Restore the journal before updating.");
-  }
   const records = listRecords(fs, root);
-  const snapshot = projectSnapshot(records, events);
-  return { events, saved, records, snapshot };
+  return { saved, records, snapshot: reconcileSnapshot(records, saved) };
 }
 
-/** Keep local handoffs and history out of commits, including on older installs. */
-export function ensureContinuityIgnore(fs: FileSystem, root: string): void {
+/** Keep runtime data and temporary writes out of version control. */
+function ensureContinuityGitFiles(fs: FileSystem, root: string): void {
   const path = join(root, ".gitignore");
   if (fs.existsSync(path) && !fs.lstatSync(path).isFile()) throw new Error("Expected a regular .gitignore file.");
   const old = fs.existsSync(path) ? fs.readFileSync(path, "utf8") : "";
-  const patterns = ["/docs/NOW.md", ".agentctl/runtime/", "*.agentctl.tmp"];
-  const missing = patterns.filter(pattern => !old.split(/\r?\n/).includes(pattern));
-  if (missing.length) replaceContinuityFile(fs, path, (old && !old.endsWith("\n") ? old + "\n" : old) + missing.join("\n") + "\n");
+  const lines = old.split(/\r?\n/);
+  const newline = old.includes("\r\n") ? "\r\n" : "\n";
+  const patterns = [".agentctl/runtime/", "*.agentctl.tmp"];
+  const missing = patterns.filter(pattern => !lines.includes(pattern));
+  let next = old;
+  if (missing.length) next += (next && !next.endsWith(newline) ? newline : "") + missing.join(newline) + newline;
+  if (next !== old) replaceContinuityFile(fs, path, next);
+
+  // Keep the tracked snapshot stable on Windows checkouts.
+  const attributes = join(root, ".gitattributes");
+  if (fs.existsSync(attributes) && !fs.lstatSync(attributes).isFile()) throw new Error("Expected a regular .gitattributes file.");
+  const original = fs.existsSync(attributes) ? fs.readFileSync(attributes, "utf8") : "";
+  const rules = ["/docs/NOW.md text eol=lf"];
+  const additions = rules.filter(rule => !original.split(/\r?\n/).includes(rule));
+  if (additions.length) replaceContinuityFile(fs, attributes,
+    (original && !original.endsWith("\n") ? original + "\n" : original) + additions.join("\n") + "\n");
 }
 
 export function initializeContinuity(fs: FileSystem, root: string): void {
   withRecordLock(fs, root, () => {
-    ensureContinuityIgnore(fs, root);
-    if (!fs.existsSync(join(root, "docs/NOW.md"))) {
-      const { snapshot } = readState(fs, root);
+    const { saved, snapshot } = readState(fs, root);
+    ensureContinuityGitFiles(fs, root);
+    if (!saved || renderSnapshot(saved) !== renderSnapshot(snapshot)) {
       writeSnapshot(fs, root, snapshot);
     }
   });
 }
 
-function commitEvent(fs: FileSystem, root: string, state: ReturnType<typeof readState>, input: EventInput): ActivityEvent {
-  ensureContinuityIgnore(fs, root);
-  const event = appendEvent(fs, root, state.events, input);
-  writeSnapshot(fs, root, projectSnapshot(state.records, state.events));
-  return event;
+function withPreviousHandoff(state: ReturnType<typeof readState>, event: TimedEvent): TimedEvent {
+  if (!["handoff.saved", "handoff.closed", "task.implemented", "task.deferred"].includes(event.type)) return event;
+  const previous = state.saved?.activities.find(activity => activity.id === (event.activity ?? event.story));
+  if (!previous?.body) return event;
+  return { ...event, previous_handoff: { title: previous.title, kind: previous.kind, body: previous.body } };
 }
 
-/** Existing commands keep their receipts and lifecycle semantics if optional tracking fails. */
-export function observeActivity(fs: FileSystem, root: string, event: EventInput, warn: (message: string) => void): void {
+function recordLocalEvent(fs: FileSystem, root: string, event: TimedEvent, warn: (message: string) => void): TimedEvent | ActivityEvent {
   try {
-    withRecordLock(fs, root, () => {
-      const events = readJournal(fs, root);
-      const saved = readSnapshot(fs, root);
-      if (saved && saved.last_event > events.length) throw new Error("Missing activity history.");
-      ensureContinuityIgnore(fs, root);
-      appendEvent(fs, root, events, event);
-      // Even when current records are malformed (for example, a failed docs gate),
-      // the observed verification or mutation stays in history.
-      writeSnapshot(fs, root, projectSnapshot(listRecords(fs, root), events));
-    });
+    return appendEvent(fs, root, event);
   } catch {
-    warn("Project operation finished, but continuity tracking could not be updated. Inspect docs/NOW.md and the activity journal with agentctl now.");
+    warn("The local activity journal could not be updated. Inspect it with agentctl history. NOW.md is independent of this journal.");
+    return event;
   }
 }
 
-export function saveHandoff(fs: FileSystem, root: string, input: { id?: string; title?: string; kind?: ActivityKind; body: string }) {
+function updateSnapshot(fs: FileSystem, root: string, state: ReturnType<typeof readState>, event: TimedEvent): void {
+  ensureContinuityGitFiles(fs, root);
+  const next = applyActivity(state.snapshot, event);
+  if (!state.saved || renderSnapshot(state.saved) !== renderSnapshot(next)) {
+    writeSnapshot(fs, root, { ...next, updated_at: event.at });
+  }
+}
+
+function commitHandoff(fs: FileSystem, root: string, state: ReturnType<typeof readState>, input: EventInput, warn: (message: string) => void) {
+  const event = withPreviousHandoff(state, { ...input, at: new Date().toISOString() });
+  updateSnapshot(fs, root, state, event);
+  return recordLocalEvent(fs, root, event, warn);
+}
+
+/** The underlying project operation has already finished. Attempt both updates independently. */
+export function observeActivity(fs: FileSystem, root: string, input: EventInput, warn: (message: string) => void): void {
+  try {
+    withRecordLock(fs, root, () => {
+      let event: TimedEvent = { ...input, at: new Date().toISOString() };
+      try {
+        const state = readState(fs, root);
+        event = withPreviousHandoff(state, event);
+        updateSnapshot(fs, root, state, event);
+      } catch {
+        warn("Project operation finished, but NOW.md could not be updated. Inspect current records with agentctl now.");
+      }
+      recordLocalEvent(fs, root, event, warn);
+    });
+  } catch {
+    warn("Project operation finished, but continuity tracking could not acquire the record lock.");
+  }
+}
+
+export function saveHandoff(fs: FileSystem, root: string, input: { id?: string; title?: string; kind?: ActivityKind; body: string }, warn: (message: string) => void) {
   return withRecordLock(fs, root, () => {
     const state = readState(fs, root);
-    const id = input.id ?? `ACT-${String(state.events.length + 1).padStart(6, "0")}`;
+    if (!input.id && state.snapshot.next_activity_id >= Number.MAX_SAFE_INTEGER) throw new Error("Activity IDs exhausted.");
+    const id = input.id ?? `ACT-${String(state.snapshot.next_activity_id).padStart(6, "0")}`;
     const current = state.snapshot.activities.find(activity => activity.id === id);
     if (input.id && !current) throw new Error(`No active activity ${id}. Start a new activity or claim its story first.`);
     if (current?.story && (input.kind !== undefined || input.title !== undefined)) {
@@ -131,22 +164,22 @@ export function saveHandoff(fs: FileSystem, root: string, input: { id?: string; 
     const handoff = {
       title: input.title ?? current?.title,
       kind: input.kind ?? current?.kind,
-      body: input.body.replace(/^(?:[ \t]*\r?\n)+|(?:\r?\n[ \t]*)+$/g, ""),
+      body: input.body.replaceAll("\r\n", "\n").replace(/^(?:[ \t]*\r?\n)+|(?:\r?\n[ \t]*)+$/g, ""),
     };
     validateHandoff(handoff);
-    return commitEvent(fs, root, state, {
+    return commitHandoff(fs, root, state, {
       type: "handoff.saved", activity: id, ...(storyPattern.test(id) ? { story: id } : {}), handoff,
-    });
+    }, warn);
   });
 }
 
-export function closeHandoff(fs: FileSystem, root: string, id: string) {
+export function closeHandoff(fs: FileSystem, root: string, id: string, warn: (message: string) => void) {
   return withRecordLock(fs, root, () => {
     const state = readState(fs, root);
     if (!activityPattern.test(id) || !state.snapshot.activities.some(activity => activity.id === id)) {
       throw new Error(`No active standalone activity ${id}. Use the task lifecycle to close story activity.`);
     }
-    return commitEvent(fs, root, state, { type: "handoff.closed", activity: id });
+    return commitHandoff(fs, root, state, { type: "handoff.closed", activity: id }, warn);
   });
 }
 
@@ -180,30 +213,30 @@ export function historicalVerification(result: VerifyResult, workspace: ReturnTy
 }
 
 export function projectNow(fs: FileSystem, root: string) {
-  const { events, records, saved, snapshot } = readState(fs, root);
+  const { records, saved, snapshot } = readState(fs, root);
   const byId = new Map(records.map(record => [record.id, record]));
   const stories = records.filter(record => record.type === "story");
   const workspace = workspaceInfo(fs, root);
   const warnings: string[] = [];
+  let events: ActivityEvent[] = [];
+  try { events = readJournal(fs, root); } catch {
+    warnings.push("Local activity history is unreadable. Current handoffs are available from NOW.md.");
+  }
   if (!saved || renderSnapshot(saved) !== renderSnapshot(snapshot)) {
     warnings.push("The saved NOW.md is missing or outdated. Showing reconstructed current state; the next recorded activity will refresh it.");
   }
-  const activities = snapshot.activities.map(activity => {
-    const verification = activity.verification_sequence === null ? null : events[activity.verification_sequence - 1];
-    return { ...activity, verification };
-  });
   const lastStoryEvent = [...events].reverse().find(event => event.story && [
     "task.claimed", "task.deferred", "task.implemented", "task.completion-failed", "handoff.saved", "task.note-added", "task.note-removed",
   ].includes(event.type));
   const lastStory = lastStoryEvent && byId.get(lastStoryEvent.story!);
   return {
-    ...snapshot, activities, warnings, workspace,
+    ...snapshot, warnings, workspace,
     last_story: lastStory && lastStoryEvent ? { id: lastStory.id, title: lastStory.title, status: lastStory.status, event: lastStoryEvent.type, at: lastStoryEvent.at } : null,
     queue: stories.filter(story => ["pending", "ready"].includes(story.status))
       .map(story => ({ id: story.id, title: story.title, status: story.status, blockers: taskBlockers(story, byId) })),
     proposed: stories.filter(story => story.status === "proposed").length,
     deferred: stories.filter(story => story.status === "deferred").length,
     last_verification: [...events].reverse().find(event => event.verification) ?? null,
-    recent_events: events.slice(-10).map(({ handoff, ...event }) => event),
+    recent_events: events.slice(-10).map(({ handoff, previous_handoff, ...event }) => event),
   };
 }

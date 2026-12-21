@@ -2,6 +2,7 @@ import { dirname, join, parse, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { FileSystem } from "./fs.js";
 import { initializeContinuity } from "./continuity.js";
+import { nowPath } from "./continuity-store.js";
 import { recordTypes } from "./record-types.js";
 
 export function slug(value: string): string {
@@ -62,8 +63,8 @@ export function initProject(fs: FileSystem, root: string, templateRoot: string):
     fs.writeFileSync(destination, `# ${heading}\n\nRecords are indexed here.\n`, { encoding: "utf8", flag: "wx" });
     created.push(relative);
   }
-  const nowExists = fs.existsSync(join(root, "docs/NOW.md"));
+  const nowExists = fs.existsSync(join(root, nowPath));
   initializeContinuity(fs, root);
-  (nowExists ? skipped : created).push("docs/NOW.md");
+  (nowExists ? skipped : created).push(nowPath);
   return { root, created, skipped };
 }

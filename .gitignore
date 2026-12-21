@@ -16,5 +16,3 @@ worktrees/
 *.sqlite-*
 *.agentctl.tmp
 .DS_Store
-
-/docs/NOW.md

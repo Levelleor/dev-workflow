@@ -34,16 +34,52 @@ function setup() {
 }
 
 describe("portable project continuity", () => {
-  it("scaffolds one local NOW file and reads an empty or older project without writes", () => {
+  it("scaffolds a portable NOW file and journal and reads without writes", () => {
     const { fs, query, readNow } = setup();
     const raw = readNow();
     expect(parseSnapshot(raw).activities).toEqual([]);
-    expect(query("now")).toMatchObject({ activities: [], warnings: [], last_event: 0 });
+    expect(raw.endsWith("\n\n")).toBe(false);
+    expect(query("now")).toMatchObject({ activities: [], warnings: [], next_activity_id: 1 });
     expect(fs.existsSync("/repo/" + journalPath)).toBe(false);
-    expect(fs.readFileSync("/repo/.gitignore", "utf8")).toContain("/docs/NOW.md");
+    expect(fs.readFileSync("/repo/.gitignore", "utf8")).not.toContain("/docs/NOW.md");
+    expect(fs.readFileSync("/repo/.gitignore", "utf8")).toContain(".agentctl/runtime/");
+    query("verify");
+    expect(readNow()).toBe(raw); // Idle verification belongs only in the local journal.
+    expect(fs.readFileSync("/repo/.gitattributes", "utf8")).toContain("/docs/NOW.md text eol=lf");
     fs.unlinkSync("/repo/" + nowPath);
     expect(query("now").warnings).toHaveLength(1);
     expect(fs.existsSync("/repo/" + nowPath)).toBe(false);
+  });
+
+  it("preserves handoff content and snapshot structure with Windows Markdown line endings", () => {
+    const { query, readNow } = setup();
+    query("handoff", "save", "--title", "Windows", "--activity", "research", "--text", "First\r\n\r\nSecond");
+    expect(readNow()).not.toContain("\r");
+    expect(parseSnapshot(readNow()).activities[0].body).toBe("First\n\nSecond");
+    expect(query("now").warnings).toEqual([]);
+
+  });
+
+  it("preserves and updates portable handoffs with no local journal", () => {
+    const { fs, query, readNow } = setup();
+    const first = query("handoff", "save", "--title", "Shared", "--activity", "planning", "--text", "Transferred context");
+    const before = readNow();
+    fs.unlinkSync("/repo/" + journalPath);
+    expect(query("now")).toMatchObject({ warnings: [], activities: [{ id: first.activity, body: "Transferred context" }], recent_events: [] });
+    expect(query("history").events).toEqual([]);
+    query("docs", "lint");
+    expect(fs.existsSync("/repo/" + journalPath)).toBe(false);
+    expect(readNow()).toBe(before);
+    query("handoff", "save", first.activity, "--text", "Continued here");
+    expect(query("history").events).toMatchObject([{ sequence: 1, handoff: { body: "Continued here" },
+      previous_handoff: { body: "Transferred context" } }]);
+    const second = query("handoff", "save", "--title", "More", "--activity", "research", "--text", "New work");
+    expect(second.activity).not.toBe(first.activity);
+    query("handoff", "close", first.activity);
+    query("handoff", "close", second.activity);
+    expect(parseSnapshot(readNow()).activities).toEqual([]);
+    const final = query("history", "--activity", second.activity, "--limit", "1");
+    expect(final.events[0]).toMatchObject({ type: "handoff.closed", previous_handoff: { body: "New work" } });
   });
 
   it("updates specific activities, preserves unrestricted Markdown and retains earlier versions", () => {
@@ -85,7 +121,7 @@ describe("portable project continuity", () => {
     expect(state.activities.find((a: { id: string }) => a.id === exploration.activity).stale).toBe(false);
     query("task", "notes", "remove", "N001");
     query("verify");
-    expect(parseSnapshot(readNow()).activities.find(a => a.id === story)).toMatchObject({ verification_passed: true });
+    expect(parseSnapshot(readNow()).activities.find(a => a.id === story)).toMatchObject({ verification: { verification: { passed: true } } });
     failGates();
     expect(run("task", "complete", story)).toBe(1);
     state = query("now");
@@ -98,7 +134,8 @@ describe("portable project continuity", () => {
     expect(query("now").activities.map((a: { id: string }) => a.id)).toEqual([exploration.activity]);
     query("task", "resume", story);
     query("task", "claim", story);
-    expect(query("now").activities.find((a: { id: string }) => a.id === story)).toMatchObject({ body: "Tests to run", stale: true });
+    expect(query("now").activities.find((a: { id: string }) => a.id === story)).toMatchObject({ body: "", handoff_at: null });
+    expect(query("history", "--story", story, "--type", "handoff.saved").events[0].handoff.body).toBe("Tests to run");
     expect(findRecord(fs, "/repo", story).status).toBe("in-progress");
     expect(query("history", "--story", "1", "--type", "task").events.map((e: { type: string }) => e.type)).toEqual([
       "task.blocked", "task.unblocked", "task.claimed", "task.note-added", "task.note-removed",
@@ -106,28 +143,52 @@ describe("portable project continuity", () => {
     ]);
   });
 
-  it("reconstructs after an interrupted snapshot write and refreshes on the next event", () => {
+  it("preserves the old snapshot if an explicit handoff write fails and records successful operations independently", () => {
     const { fs, query, run, readNow, readHistory, addStory, errors } = setup();
     const story = addStory();
     query("task", "claim", story);
     const old = readNow();
+    const history = readHistory();
     const rename = fs.renameSync.bind(fs);
     const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
       if (to === "/repo/" + nowPath) throw new Error("simulated interruption");
       rename(from, to);
     });
-    expect(run("handoff", "save", story, "--text", "Persisted before projection")).toBe(1);
+    expect(run("handoff", "save", story, "--text", "Uncommitted handoff")).toBe(1);
     expect(errors[0]).toContain("simulated interruption");
+    expect(readNow()).toBe(old);
+    expect(readHistory()).toBe(history);
     spy.mockRestore();
-    expect(readNow()).toBe(old);
-    expect(readHistory()).toContain("Persisted before projection");
-    expect(query("now")).toMatchObject({ warnings: [expect.any(String)], activities: [{ body: "Persisted before projection" }] });
-    expect(readNow()).toBe(old);
-    query("task", "notes", "add", "Continue");
+    query("handoff", "save", story, "--text", "Saved handoff");
+    const saved = readNow();
+    const failure = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === "/repo/" + nowPath) throw new Error("simulated interruption");
+      rename(from, to);
+    });
+    expect(run("task", "complete", story)).toBe(0);
+    expect(errors[0]).toContain("NOW.md could not be updated");
+    failure.mockRestore();
+    expect(readNow()).toBe(saved);
+    expect(query("now")).toMatchObject({ warnings: [expect.any(String)], activities: [], last_story: { id: story, status: "implemented" } });
+    expect(query("history", "--story", story, "--type", "task.implemented").events[0])
+      .toMatchObject({ previous_handoff: { body: "Saved handoff" } });
+    query("verify");
+    expect(parseSnapshot(readNow()).activities).toEqual([]);
     expect(query("now").warnings).toEqual([]);
-    expect(parseSnapshot(readNow()).activities[0]).toMatchObject({ body: "Persisted before projection", stale: true });
-    query("task", "complete", story);
-    expect(query("now")).toMatchObject({ activities: [], last_story: { id: story, status: "implemented" } });
+  });
+
+  it("retains active verification evidence on a different machine without any journal", () => {
+    const { fs, query, addStory } = setup();
+    const story = addStory();
+    query("task", "claim", story);
+    query("handoff", "save", story, "--text", "Verify before continuing");
+    query("verify");
+    fs.unlinkSync("/repo/" + journalPath);
+    const state = query("now");
+    expect(state.activities).toMatchObject([{ id: story, stale: true, body: "Verify before continuing",
+      verification: { verification: { passed: true } } }]);
+    expect(state.last_verification).toBeNull();
+    expect(state.recent_events).toEqual([]);
   });
 
   it("recovers active stories from records even when no claim event was recorded", () => {
@@ -143,7 +204,7 @@ describe("portable project continuity", () => {
     expect(query("now").activities).toMatchObject([{ body: "First work" }, { body: "Second work" }]);
   });
 
-  it("rejects bad handoffs, corrupt history and simultaneous writes without overwriting unrelated state", () => {
+  it("rejects bad handoffs and locked writes, while corrupt local history cannot block current handoffs", () => {
     const { fs, run, query, readNow, readHistory } = setup();
     const activity = query("handoff", "save", "--title", "Plan", "--activity", "planning", "--text", "Valid");
     const before = readNow();
@@ -160,8 +221,11 @@ describe("portable project continuity", () => {
     expect(readHistory()).toBe(history);
     fs.writeFileSync("/repo/" + journalPath, history + "{broken");
     expect(run("history")).toBe(1);
-    expect(run("handoff", "save", activity.activity, "--text", "No overwrite")).toBe(1);
+    expect(run("handoff", "save", activity.activity, "--text", "Still saved")).toBe(0);
     expect(readHistory()).toBe(history + "{broken");
+    expect(parseSnapshot(readNow()).activities[0].body).toBe("Still saved");
+    expect(query("now")).toMatchObject({ warnings: [expect.stringContaining("history is unreadable")], activities: [{ body: "Still saved" }] });
+    query("docs", "lint");
     fs.writeFileSync("/repo/" + nowPath, "Not a managed file");
     expect(run("docs", "lint")).toBe(1);
   });
