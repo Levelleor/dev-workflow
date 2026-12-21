@@ -13,6 +13,8 @@ agentctl init                   # install templates without overwriting files
 agentctl doctor                 # inspect configuration and documents
 agentctl docs lint --json       # verify frontmatter, relationships, and local links
 agentctl status --json          # machine-readable task counts
+agentctl now                    # current project activity and handoffs
+agentctl history --since 7d      # recent project activity
 agentctl knowledge add --type prd --title "My product"
 agentctl work add --title "First feature" --parent PRD-0001
 agentctl work list --json
@@ -28,7 +30,7 @@ agentctl verify add browser --timeout 600 -- npx playwright test
 agentctl verify --profile scaffold       # legacy named profile
 ```
 
-Commands operate on the project containing the current working directory. `init` works in a new or existing directory; it creates only missing files and never overwrites an existing `AGENTS.md`, document or configuration file.
+Commands operate on the project containing the current working directory. `init` works in a new or existing directory; it creates missing files, adds local continuity ignore rules, and preserves existing `AGENTS.md`, documents and configuration files.
 
 Run `agentctl --help` for the command list. Use `-h`, `--help`, or the `help` command for any subcommand's usage. For example, `agentctl task claim -h` and `agentctl help task claim` show the same manual. Help works outside a project.
 
@@ -253,3 +255,34 @@ agentctl task STORY-0002 notes list --json
 Notes live in the task Markdown under `## Notes` with IDs `N001`, `N002`, etc. IDs are never reused after deletion. They can be accessed on a particular task even when it is not in progress. Without a task ID, exactly one task must be in progress. Since notes are part of the task document, `task getcontext` includes them automatically.
 
 Task-specific notes are distinct from `knowledge capture`, which records wider discoveries in the knowledge inbox. A note may stand alone: `agentctl knowledge capture "Provider limitation" --section 'discovery=Requests must execute sequentially.'`. Supply `--source ID` only when an existing canonical record provides useful provenance. The source is validated when supplied and omitted from frontmatter otherwise; both forms are searchable.
+
+## Project continuity
+
+Start sessions with `agentctl now` or `agentctl now --json`. The CLI combines current story records, workspace status, blockers, historical verification and the latest active handoffs. It works on existing projects without a migration.
+
+```sh
+agentctl handoff save --title "Explore storage" --activity brainstorming --body-file=- <<'MARKDOWN'
+Discussed local storage options. Awaiting feedback on durability.
+Next: compare recovery after interrupted writes.
+MARKDOWN
+
+# Use the returned activity ID for subsequent updates.
+agentctl handoff save ACT-000001 --text "The user prefers a single local journal."
+agentctl handoff save STORY-0001 --body-file=progress.md
+agentctl handoff close ACT-000001
+agentctl history --activity ACT-000001
+agentctl history --story 1 --type verification --json
+agentctl history --since 7d --limit 50
+```
+
+The CLI owns one generated `docs/NOW.md` per checkout. Its YAML schema contains activity IDs, kinds, titles, lifecycle state, timestamps and verification references. Each activity has its own Markdown body. Story activity is derived from the actual in-progress story, and completion or deferral removes it from the current view. Closing standalone activity preserves its history. Multiple standalone activities can coexist with a story.
+
+The local append-only event journal lives in `.agentctl/runtime/history/events.jsonl`. It stores every saved handoff version, successful CLI task and record mutations, and completed verification receipts without command arguments, shell output or transcripts. Explicit handoff content is retained, so omit secrets. The CLI installs ignore rules for both NOW and runtime data. Use durable knowledge records for cross-checkout sharing. Journal retention is indefinite until the user archives or removes local data. The initial file backend rewrites the journal atomically on append and is designed for a single checkout.
+
+The record lock serializes updates. The journal is committed before NOW is rendered, so a missing or older snapshot is reconstructed on read and regenerated on the next successful event. If a process dies before recording a successful task operation, its story state is still read directly from the records, but the event may be absent. An invalid or missing journal referenced by a snapshot is reported instead of silently losing history. If a killed writer leaves the existing task lock behind, ensure no coordinator is running before removing the abandoned lock. Separate worktrees retain separate state until shared coordination is implemented.
+
+Handoff freshness indicates subsequent scoped CLI activity, including potentially relevant unscoped knowledge and verification changes. It cannot detect unrecorded conversation or file edits. Verification is historical evidence, with its observed starting Git revision and dirty state when available. It is never a current-revision acceptance receipt. `agentctl now` reads without modifying continuity files.
+
+Enable operational debugging with `AGENTCTL_DEBUG=1 agentctl COMMAND`. The optional local `.agentctl/runtime/logs/agentctl.log` records command names, exit codes and durations, with one rotated backup at 256 KiB. It excludes command arguments and raw output. Debugging is independent of the persistent activity journal.
+
+Agents should save handoffs during meaningful work and before yielding. No agent integration or additional model is required.

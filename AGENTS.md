@@ -4,6 +4,8 @@ This repository builds `agentctl` and uses it for its own planning. Pi loads thi
 
 ## Start work
 
+Run `agentctl now` at the beginning of a working session to recover current activities, handoffs and blockers. Resume an active story using `agentctl task getcontext`.
+
 1. Run `agentctl task claim next` to choose by priority, or `agentctl task claim STORY-0001` to select an exact task. Both return the claimed story ID, title and status without context. Exit code 2 explains when a claim is unavailable.
 2. Run `agentctl task getcontext [STORY-0001]` to retrieve the full implementation context after claiming, or to resume an in-progress task. Do not manually traverse planning files when `agentctl` provides their context.
 3. Implement and test with `npm run check`, then run `agentctl task complete [STORY-0001]`. Completion runs all registered gates; only a successful run marks work **implemented**, not independently reviewed or integrated.
@@ -32,3 +34,9 @@ This repository builds `agentctl` and uses it for its own planning. Pi loads thi
 - [Workflow design](workflows/feature.md)
 
 The `.agentctl/project.yaml` configuration explicitly selects project context to include and optional documents to reference. Pi itself does not recursively expand these Markdown links.
+
+## Project continuity
+
+- Use `agentctl handoff save STORY-ID --body-file=-` for meaningful progress on a claimed story. Use `agentctl handoff save --title "Topic" --activity brainstorming --body-file=-` for exploratory work without a story. The command returns an activity ID. Update that ID across turns and close standalone activities with `agentctl handoff close ACT-ID`.
+- Update the relevant handoff when decisions, direction, blockers or progress materially change, and before pausing or yielding after meaningful work. Include what happened, open questions, decisions versus proposals and the suggested continuation. Routine exchanges need no update.
+- `agentctl` maintains the single local `docs/NOW.md` and records CLI activity automatically. Use `agentctl history` for previous handoffs. Keep secrets and transcripts out of handoffs. Record durable requirements and accepted decisions in their normal knowledge records.

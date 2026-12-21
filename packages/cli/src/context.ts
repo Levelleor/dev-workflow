@@ -153,6 +153,7 @@ export function renderTaskPrompt({ task, project, related, references }: TaskCon
     ...references.map((path) => `- ${path}`),
     "",
     "## Handoff",
+    "Run agentctl now to recover current work. Save meaningful progress, decisions, blockers and continuation using agentctl handoff save STORY-ID --body-file=- (replace STORY-ID with the assignment ID). Update before yielding after meaningful work.",
     "Implement and test the change, report limitations, then use 'agentctl task complete'. It runs all registered gates and marks implementation finished only if they pass.",
     "'implemented' means deterministic gates passed at completion, not independently reviewed or accepted.",
   ].join("\n\n");

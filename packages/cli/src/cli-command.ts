@@ -31,6 +31,7 @@ type CommandContext = {
   json: boolean;
   emit: (value: unknown) => void;
   output: (value: string) => void;
+  warn: (value: string) => void;
 };
 
 type CommandMatch = {
