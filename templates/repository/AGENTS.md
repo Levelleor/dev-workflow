@@ -2,6 +2,8 @@
 
 This repository uses `agentctl` for work planning and task state. Pi loads this file on startup.
 
+Start each working session with `agentctl now` to recover current activity and blockers. Resume an active story with `agentctl task getcontext`.
+
 1. Run `agentctl task claim next` to select by priority or `agentctl task claim STORY-0001` to claim that task directly; both return the claimed story metadata, not its prompt.
 2. Run `agentctl task getcontext [STORY-0001]` to load the full task context after claiming or when resuming.
 3. Implement and test, then run `agentctl task complete [STORY-0001]`. Completion runs all registered gates and marks work `implemented` only if every gate passes, not independently reviewed or accepted.
@@ -18,3 +20,9 @@ Use `agentctl knowledge add -h` or `agentctl work add -h` for section names and 
 Never silently modify accepted requirements, decisions or verification policy merely to pass a task. Never commit credentials or `.agentctl/runtime/`. Parallel worktrees require a shared coordinator.
 
 Provide `--summary` when creating records to describe their purpose and scope.
+
+## Project continuity
+
+- Use `agentctl handoff save STORY-ID --body-file=-` for meaningful progress on a claimed story. Use `agentctl handoff save --title "Topic" --activity brainstorming --body-file=-` for exploratory work without a story. The command returns an activity ID. Update that ID across turns and close standalone activities with `agentctl handoff close ACT-ID`.
+- Update the relevant handoff when decisions, direction, blockers or progress materially change, and before pausing or yielding after meaningful work. Include what happened, open questions, decisions versus proposals and the suggested continuation. Routine exchanges need no update.
+- `agentctl` maintains the single local `docs/NOW.md` and records CLI activity automatically. Use `agentctl history` for previous handoffs. Keep secrets and transcripts out of handoffs. Record durable requirements and accepted decisions in their normal knowledge records.

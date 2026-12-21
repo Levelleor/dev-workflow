@@ -1,3 +1,4 @@
+import { readSnapshot, nowPath } from "./continuity-store.js";
 import { basename, dirname, join } from "node:path";
 import { documentLinkChecker, documentPath, type DocumentDiagnostic } from "./document-links.js";
 import type { FileSystem } from "./fs.js";
@@ -215,7 +216,10 @@ export function lintDocuments(fs: FileSystem, root: string): DocumentDiagnostic[
     ...markdownFiles(fs, root, join(root, "docs"), issues),
     ...markdownFiles(fs, root, join(root, "workflows"), issues),
   ];
-  const documents = files.flatMap((file) => loadDocument(fs, root, file, issues) ?? []);
+  const documents = files.filter(file => documentPath(root, file) !== nowPath).flatMap((file) => loadDocument(fs, root, file, issues) ?? []);
+  try { readSnapshot(fs, root); } catch (error) {
+    issues.push({ path: nowPath, line: 1, code: "frontmatter", message: error instanceof Error ? error.message : String(error) });
+  }
   const identities = indexIdentities(documents.flatMap((item) => item.identity ?? []));
   for (const [id, matches] of identities) {
     if (matches.length < 2) continue;

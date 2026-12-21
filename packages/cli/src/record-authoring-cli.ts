@@ -1,3 +1,4 @@
+import { observeActivity } from "./continuity.js";
 import { resolve } from "node:path";
 import { flag, idList, requireArg, type SectionArgument } from "./cli-arguments.js";
 import type { CommandDefinition } from "./cli-command.js";
@@ -108,7 +109,7 @@ export const workAddCommand: CommandDefinition = {
   syntax: "--title TEXT --parent PRD-ID [--depends-on ID[,ID...]] [--blocked-by ID[,ID...]] [--status pending|ready|proposed|deferred] [--reason TEXT]" + sectionOptions,
   details: () => recordCreationDetails("work"),
   acceptsSections: true,
-  run({ args, flags, sections, fs, root, cwd, stdin, json, emit, usage }) {
+  run({ args, flags, sections, fs, root, cwd, stdin, json, emit, usage, warn }) {
     if (args.length) throw new Error("Unexpected argument. See 'agentctl work add -h'.");
     const status = flag(flags, "status");
     if (Object.hasOwn(flags, "status") && !storyInitialStatuses.some((candidate) => candidate === status)) {
@@ -120,6 +121,7 @@ export const workAddCommand: CommandDefinition = {
       dependsOn: storyIdList(flags, "depends-on"), blockedBy: storyIdList(flags, "blocked-by"),
       sections: readSections("story", sections, fs, cwd, stdin),
     });
+    observeActivity(fs, root, { type: "record.created", record: record.id, story: record.id }, warn);
     emit(json ? creationReceipt(record) : `Created ${record.id}: ${record.file}`);
     return 0;
   },
@@ -131,7 +133,7 @@ export const knowledgeAddCommand: CommandDefinition = {
   syntax: `${knowledgeTypesOption} --title TEXT [--related ID[,ID...]]` + sectionOptions,
   details: (flags) => recordCreationDetails("knowledge", flag(flags, "type")),
   acceptsSections: true,
-  run({ args, flags, sections, fs, root, cwd, stdin, json, emit, usage }) {
+  run({ args, flags, sections, fs, root, cwd, stdin, json, emit, usage, warn }) {
     if (args.length) throw new Error("Unexpected argument. See 'agentctl knowledge add -h'.");
     const type = knowledgeAddTypes.find((candidate) => candidate === flag(flags, "type"));
     if (!type) throw new Error(`Use ${knowledgeTypesOption}.`);
@@ -140,6 +142,7 @@ export const knowledgeAddCommand: CommandDefinition = {
       type, title, related: idList(flags, "related"), summary: textOption(flags, "summary"),
       sections: readSections(type, sections, fs, cwd, stdin),
     });
+    observeActivity(fs, root, { type: "record.created", record: record.id }, warn);
     emit(json ? creationReceipt(record) : `Created ${record.id}: ${record.file}`);
     return 0;
   },
@@ -151,12 +154,15 @@ export const knowledgeCaptureCommand: CommandDefinition = {
   syntax: "TITLE [--source ID]" + sectionOptions,
   details: () => recordCreationDetails("capture"),
   acceptsSections: true,
-  run({ args, flags, sections, fs, root, cwd, stdin, json, emit, usage }) {
+  run({ args, flags, sections, fs, root, cwd, stdin, json, emit, usage, warn }) {
     if (args.length > 1) throw new Error("Unexpected argument. See 'agentctl knowledge capture -h'.");
     const record = addRecord(fs, root, {
       type: "note", title: requireArg(args[0], usage), source: textOption(flags, "source"), summary: textOption(flags, "summary"),
       sections: readSections("note", sections, fs, cwd, stdin),
     });
+    const source = record.metadata.source;
+    observeActivity(fs, root, { type: "record.created", record: record.id,
+      ...(typeof source === "string" && /^STORY-\d{4,}$/.test(source) ? { story: source } : {}) }, warn);
     emit(json ? creationReceipt(record) : `Captured ${record.id}: ${record.file}`);
     return 0;
   },

@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { argumentsOf } from "./cli-arguments.js";
 import { commandHelp, commandUsage, matchCommand, type CommandDefinition } from "./cli-command.js";
 import { disk, type FileSystem } from "./fs.js";
+import { continuityCommands } from "./continuity-cli.js";
+import { writeDebugLog } from "./debug-log.js";
 import { configCommand, projectCommands } from "./project-cli.js";
 import { findProjectRoot } from "./project.js";
 import { knowledgeAddCommand, knowledgeCaptureCommand, workAddCommand } from "./record-authoring-cli.js";
@@ -50,6 +52,7 @@ const rootCommand: CommandDefinition = {
   syntax: "[COMMAND [ARGS...]]",
   children: [
     ...projectCommands,
+    ...continuityCommands,
     taskCommand,
     {
       name: "work",
@@ -81,6 +84,10 @@ export function runCli(argv: string[], options: CliOptions = {}): number {
   const output = options.output ?? console.log;
   const error = options.error ?? console.error;
 
+  const started = Date.now();
+  let debugRoot: string | undefined;
+  let debugCommand = "";
+  let exitCode = 1;
   try {
     const { args, flags, sections, afterOptions } = argumentsOf(argv);
     const positionals = flags.version === true ? ["version"] : args;
@@ -105,16 +112,20 @@ export function runCli(argv: string[], options: CliOptions = {}): number {
 
     const json = flags.json === true;
     const emit = (value: unknown) => output(json || typeof value !== "string" ? JSON.stringify(value, null, 2) : value);
-    return command.run({
+    if (!command.standalone) { debugRoot = root; debugCommand = match.path; }
+    exitCode = command.run({
       args: match.args, leadingArgs: match.leadingArgs,
       forwardedArgs: initialMatch.command.forwardsArguments ? afterOptions : [],
-      flags, sections, usage: commandUsage(match), fs, root, cwd, json, emit, output,
+      flags, sections, usage: commandUsage(match), fs, root, cwd, json, emit, output, warn: error,
       templates: options.templates ?? fileURLToPath(new URL("./templates/repository/", import.meta.url)),
       runner: options.runner ?? runCommand,
       stdin: options.stdin ?? readStdin,
     });
+    return exitCode;
   } catch (err) {
     error(err instanceof Error ? err.message : String(err));
     return 1;
+  } finally {
+    if (debugRoot) writeDebugLog(fs, debugRoot, debugCommand, exitCode, started);
   }
 }

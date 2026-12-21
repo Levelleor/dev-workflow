@@ -13,3 +13,5 @@ Add new items with a unique ID and parent/source reference, then link them here.
 - [STORY-0007: Give each agentctl command its own usage and help](STORY-0007-give-each-agentctl-command-its-own-usage-and-help.md)
 
 - [STORY-0008: Publish agentctl from versioned Git tags](STORY-0008-publish-agentctl-from-versioned-git-tags.md)
+
+- [STORY-0009: Project continuity through NOW, handoffs and activity history](STORY-0009-project-continuity-through-now-handoffs-and-activity-history.md)
